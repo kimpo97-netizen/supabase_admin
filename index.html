@@ -602,6 +602,7 @@
                         <button onclick="setModelFilter('17PM')" class="chip-btn model-filter-item" data-id="17PM">17PM</button>
                         <button onclick="setModelFilter('18P')" class="chip-btn model-filter-item" data-id="18P">18P</button>
                         <button onclick="setModelFilter('18PM')" class="chip-btn model-filter-item" data-id="18PM">18PM</button>
+                        <button onclick="setModelFilter('300U')" class="chip-btn model-filter-item" data-id="300U">300U</button>
                     </div>
                 </div>
 
@@ -814,6 +815,7 @@
                                     <button type="button" onclick="selectEditModel('17PM')" class="model-select-chip" data-val="17PM">17PM</button>
                                     <button type="button" onclick="selectEditModel('18P')" class="model-select-chip" data-val="18P">18P</button>
                                     <button type="button" onclick="selectEditModel('18PM')" class="model-select-chip" data-val="18PM">18PM</button>
+                                    <button type="button" onclick="selectEditModel('300U')" class="model-select-chip" data-val="300U">300U</button>
                                     <button type="button" onclick="selectEditModel('기타')" class="model-select-chip" data-val="기타">기타</button>
                                 </div>
                                 <input type="hidden" id="edit-model-type">
@@ -2309,7 +2311,7 @@
         }
 
 
-        const MODEL_LIST = ['23U', '24U', '25U', '26U', '17P', '17PM', '18P', '18PM'];
+        const MODEL_LIST = ['23U', '24U', '25U', '26U', '17P', '17PM', '18P', '18PM', '300U'];
         const STATUS_PRIORITY = { '예약신청': 1, '대기': 2, '확정': 3, '반품': 4, '반납완료': 5, '취소': 6 };
 
         function isWithinUpcomingBusinessDays(startDateStr, maxDays) {
@@ -2627,7 +2629,7 @@
         // ===================== 설정 (일정 관리) =====================
         // admin_settings 테이블(key/value)에 저장 — 홈페이지가 읽는 키 이름 그대로 유지
         // 자동저장 없음: 모든 수정은 로컬 임시본(settingsDraft)에만 반영되고, "저장" 버튼을 눌러야 서버에 반영됩니다.
-        const SETTINGS_MODELS = ["갤럭시 S23울트라", "갤럭시 S24울트라", "갤럭시 S25울트라", "갤럭시 S26울트라", "아이폰 17프로", "아이폰 17프로맥스", "아이폰 18프로", "아이폰 18프로맥스"];
+        const SETTINGS_MODELS = ["갤럭시 S23울트라", "갤럭시 S24울트라", "갤럭시 S25울트라", "갤럭시 S26울트라", "아이폰 17프로", "아이폰 17프로맥스", "아이폰 18프로", "아이폰 18프로맥스", "vivo X300 울트라"];
         const SETTINGS_VENUE_REGIONS = {
             Seoul: ["고척 스카이돔", "티켓링크 아레나", "블루스퀘어", "잠실 실내체육관", "KSPO DOME", "고려대 화정체육관", "장충체육관", "예스24 라이브", "코엑스", "KBS아레나"],
             Incheon: ["인스파이어 아레나", "아시아드 주경기장", "문학경기장", "송도컨벤시아"],
@@ -2684,7 +2686,7 @@
 
         // ===== [NEW] 재고 관리 : 모델별 보유 대수 + 예약 현황으로 날짜별 대여 가능 대수 계산 =====
         // 17PM을 17P보다 먼저 검사해야 "17PM12" 같은 문자열이 17P로 잘못 분류되지 않습니다.
-        const STOCK_MODEL_ORDER = ['23U', '24U', '25U', '26U', '17PM', '17P', '18PM', '18P'];
+        const STOCK_MODEL_ORDER = ['23U', '24U', '25U', '26U', '17PM', '17P', '18PM', '18P', '300U'];
         const DEFAULT_STOCK_PER_MODEL = 20;
         let inventoryCursorDate = new Date(); // 재고표에서 보여주는 기간의 시작일
 
@@ -4446,7 +4448,7 @@
             const counts = { 
                 date: { 'all': 0 },
                 returnDate: { 'all': 0 },
-                model: { 'all': 0, '23U': 0, '24U': 0, '25U': 0, '26U': 0, '17P': 0, '17PM': 0, '18P': 0, '18PM': 0, '백업': 0, '연장': 0, '배터리': 0 },
+                model: { 'all': 0, '23U': 0, '24U': 0, '25U': 0, '26U': 0, '17P': 0, '17PM': 0, '18P': 0, '18PM': 0, '300U': 0, '백업': 0, '연장': 0, '배터리': 0 },
                 delivery: { 'all': 0, '택배': 0, '공연장': 0, '사무실': 0 },
                 deliverySub: { 'all': 0, 'remaining': 0, 'pickedup': 0 },
                 return: { 'all': 0, '택배': 0, '당일': 0, '사무실': 0 },
@@ -5210,7 +5212,7 @@
                                 if (String(item.model).includes('보조배터리')) batteryCount++;
                                 let rawModel = String(item.model || '').replace(/\+?\s*보조배터리/g, '').trim();
                                 let shortModel = '기타';
-                                const models = ['23U', '24U', '25U', '26U', '17PM', '17P', '18PM', '18P'];
+                                const models = ['23U', '24U', '25U', '26U', '17PM', '17P', '18PM', '18P', '300U'];
                                 for (const m of models) {
                                     if (rawModel.toUpperCase().includes(m)) { shortModel = m; break; }
                                 }
@@ -5219,7 +5221,7 @@
                         }
                     });
 
-                    const predefinedOrder = ['23U', '24U', '25U', '26U', '17P', '17PM', '18P', '18PM', '기타'];
+                    const predefinedOrder = ['23U', '24U', '25U', '26U', '17P', '17PM', '18P', '18PM', '300U', '기타'];
                     const sortedModelCounts = Object.entries(modelCounts).sort((a, b) => {
                         let idxA = predefinedOrder.indexOf(a[0]);
                         let idxB = predefinedOrder.indexOf(b[0]);
@@ -5931,6 +5933,7 @@
                     if (modelStr.includes('17P') || modelStr.includes('18P') || modelStr.includes('IPHONE') || modelStr.includes('아이폰')) {
                         addPrice = 20000;
                     }
+                    if (modelStr.includes('300U')) addPrice = 70000; // [NEW] 2026-12-03 vivo X300 울트라
                     let newPrice = currentPrice + addPrice;
                     
                     allData[targetIndex].endDate = newEndDateStr; 
@@ -6343,6 +6346,7 @@
                         <div class="flex items-center gap-1 flex-1 min-w-0">
                             <span class="text-[16px] font-black text-slate-900 truncate">${item.name}</span>
                             ${isBlMatch ? `<span class="blacklist-badge" title="블랙리스트에 등록된 이름/연락처입니다">🚨 사기</span>` : ''}
+                            ${/렌즈/.test(String(item.memo || '')) ? `<span class="text-[10px] bg-sky-50 text-sky-700 border border-sky-200 px-1.5 py-0.5 rounded font-bold shrink-0" title="300U 렌즈">📷 ${escapeHtml((String(item.memo).match(/렌즈\s*([^/\n]+)/) || ['', ''])[1].trim())}</span>` : ''}
                             ${hasMemo ? `<span class="text-[10px] bg-slate-100 text-slate-500 border border-slate-200 px-1.5 py-0.5 rounded font-bold shadow-sm shrink-0" title="${item.memo}">📝</span>` : ''}
                         </div>
                         ${phoneDigits ? `<a onclick="event.stopPropagation()" href="tel:${phoneDigits}" class="text-slate-500 font-bold text-[13px] font-tnum whitespace-nowrap shrink-0 active:text-blue-600">📞 ${item.phone}</a>` : `<span class="text-slate-400 font-bold text-[13px] shrink-0">📞 -</span>`}
@@ -6430,6 +6434,7 @@
                 if (fullModel.includes('17P') || fullModel.includes('18P') || fullModel.includes('IPHONE') || fullModel.includes('아이폰')) {
                     addPrice = 20000;
                 }
+                if (fullModel.includes('300U')) addPrice = 70000; // [NEW] 2026-12-03 vivo X300 울트라
                 priceInput.value = currentPrice + addPrice;
                 
                 showToast(`반납일이 1일 연장되고 금액(+${addPrice.toLocaleString()})이 추가되었습니다.`);
@@ -6471,7 +6476,7 @@
             
             let baseModel = '기타';
             let assignedId = displayModel;
-            const models = ['23U', '24U', '25U', '26U', '17PM', '17P', '18PM', '18P'];
+            const models = ['23U', '24U', '25U', '26U', '17PM', '17P', '18PM', '18P', '300U'];
             for (const m of models) {
                 if (displayModel.toUpperCase().includes(m)) {
                     baseModel = m;
@@ -7185,7 +7190,7 @@
             const hasBattery = rawModel.includes('보조배터리');
             rawModel = rawModel.replace(/\+?\s*보조배터리/g, '').trim();
             let matchedModel = '기타', deviceId = rawModel;
-            const models = ['23U', '24U', '25U', '26U', '17PM', '17P', '18PM', '18P'];
+            const models = ['23U', '24U', '25U', '26U', '17PM', '17P', '18PM', '18P', '300U'];
             for (const m of models) { if (rawModel.toUpperCase().includes(m)) { matchedModel = m; deviceId = rawModel.replace(new RegExp(m, 'i'), '').trim(); break; } }
             selectEditModel(matchedModel);
             document.getElementById('edit-device-id').value = deviceId;
@@ -7738,7 +7743,7 @@
         var RV_PAGE = 30;
         var rvState = { list: [], editingId: null, uploading: false, limit: RV_PAGE };
         var RV_BUCKET = 'review-images';
-        var RV_MODELS = ['갤럭시 S23 울트라','갤럭시 S24 울트라','갤럭시 S25 울트라','갤럭시 S26 울트라','아이폰 17 프로','아이폰 17 프로맥스','아이폰 18 프로','아이폰 18 프로맥스'];
+        var RV_MODELS = ['갤럭시 S23 울트라','갤럭시 S24 울트라','갤럭시 S25 울트라','갤럭시 S26 울트라','아이폰 17 프로','아이폰 17 프로맥스','아이폰 18 프로','아이폰 18 프로맥스','vivo X300 울트라'];
 
         function rvEsc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 
@@ -8154,6 +8159,7 @@
                             <button type="button" onclick="selectAddModel('17PM')" class="model-select-chip" data-val="17PM">17PM</button>
                             <button type="button" onclick="selectAddModel('18P')" class="model-select-chip" data-val="18P">18P</button>
                             <button type="button" onclick="selectAddModel('18PM')" class="model-select-chip" data-val="18PM">18PM</button>
+                            <button type="button" onclick="selectAddModel('300U')" class="model-select-chip" data-val="300U">300U</button>
                             <button type="button" onclick="selectAddModel('기타')" class="model-select-chip" data-val="기타">기타</button>
                         </div>
                         <input type="hidden" id="add-model-type">
@@ -8582,7 +8588,7 @@
                         <label class="text-[12px] font-bold text-slate-500 mb-1 block">기종 *</label>
                         <input list="rv-models" id="rv-f-model" placeholder="기종 선택/입력" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-bold text-slate-800 outline-none focus:border-indigo-300">
                         <datalist id="rv-models">
-                            <option value="갤럭시 S23 울트라"></option><option value="갤럭시 S24 울트라"></option><option value="갤럭시 S25 울트라"></option><option value="갤럭시 S26 울트라"></option><option value="아이폰 17 프로"></option><option value="아이폰 17 프로맥스"></option><option value="아이폰 18 프로"></option><option value="아이폰 18 프로맥스"></option>
+                            <option value="갤럭시 S23 울트라"></option><option value="갤럭시 S24 울트라"></option><option value="갤럭시 S25 울트라"></option><option value="갤럭시 S26 울트라"></option><option value="아이폰 17 프로"></option><option value="아이폰 17 프로맥스"></option><option value="아이폰 18 프로"></option><option value="아이폰 18 프로맥스"></option><option value="vivo X300 울트라"></option>
                         </datalist>
                     </div>
                     <div>
