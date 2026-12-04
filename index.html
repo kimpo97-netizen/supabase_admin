@@ -5949,7 +5949,7 @@
                     if (modelStr.includes('17P') || modelStr.includes('18P') || modelStr.includes('IPHONE') || modelStr.includes('아이폰')) {
                         addPrice = 20000;
                     }
-                    if (modelStr.includes('300U')) addPrice = 60000; // [CHANGED] 2026-12-03 vivo X300 울트라 연장 1일 60,000원
+                    if (modelStr.includes('300U')) addPrice = 50000; // [CHANGED] 2026-12-04 vivo X300 울트라 연장 1일 50,000원
                     let newPrice = currentPrice + addPrice;
                     
                     allData[targetIndex].endDate = newEndDateStr; 
@@ -6449,7 +6449,7 @@
                 if (fullModel.includes('17P') || fullModel.includes('18P') || fullModel.includes('IPHONE') || fullModel.includes('아이폰')) {
                     addPrice = 20000;
                 }
-                if (fullModel.includes('300U')) addPrice = 60000; // [CHANGED] 2026-12-03 vivo X300 울트라 연장 1일 60,000원
+                if (fullModel.includes('300U')) addPrice = 50000; // [CHANGED] 2026-12-04 vivo X300 울트라 연장 1일 50,000원
                 priceInput.value = currentPrice + addPrice;
                 
                 showToast(`반납일이 1일 연장되고 금액(+${addPrice.toLocaleString()})이 추가되었습니다.`);
