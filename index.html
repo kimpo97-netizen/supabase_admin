@@ -1330,6 +1330,22 @@
             document.body.style.overflow = '';
         }
 
+        // [NEW] 2026-12-04 300U 렌즈: 메모의 '렌즈 200mm' 등은 화면에 안 보이고 모델명에 300U+200 / +400 / +ALL로 표시
+        const LENS_MEMO_RE = /\s*\/?\s*렌즈\s*(200mm\s*\+\s*400mm|200mm|400mm)\s*\/?\s*/;
+        function getLensTag(memo) {
+            const m = String(memo || '').match(LENS_MEMO_RE);
+            if (!m) return '';
+            return /\+/.test(m[1]) ? 'ALL' : m[1].replace('mm', '');
+        }
+        function stripLensMemo(memo) { return String(memo || '').replace(LENS_MEMO_RE, ' / ').replace(/^\s*\/\s*|\s*\/\s*$/g, '').trim(); }
+        function withLensMemo(newMemo, oldMemo) {
+            const m = String(oldMemo || '').match(LENS_MEMO_RE);
+            const base = stripLensMemo(newMemo);
+            if (!m) return base;
+            const lens = '렌즈 ' + m[1].replace(/\s+/g, ' ').trim();
+            return base ? lens + ' / ' + base : lens;
+        }
+        function modelWithLens(model, memo) { const t = getLensTag(memo); return t && model ? model + '+' + t : model; }
         function escapeHtml(str) {
             return String(str == null ? '' : str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         }
@@ -5697,7 +5713,7 @@
                 
                 let customerInfo = '<span class="text-slate-400 text-xs font-bold">고객 정보 부족 (송장 남음)</span>';
                 if (item) {
-                    const displayModel = String(item.model || '').replace(/\s*\+?\s*보조배터리/g, '').trim();
+                    const displayModel = modelWithLens(String(item.model || '').replace(/\s*\+?\s*보조배터리/g, '').trim(), item.memo);
                     customerInfo = `
                         <div class="flex flex-col min-w-0 pr-2">
                             <span class="text-[13px] font-black text-slate-800 truncate">${item.name} <span class="text-slate-400 font-bold text-[11px]">(${item.phone || '-'})</span></span>
@@ -5841,7 +5857,7 @@
             sortedSelectedRows.forEach(rowId => {
                 const item = allData.find(it => String(it.row) === String(rowId));
                 const choice = tempBulkDeliveryChoices[rowId] || '택배수령';
-                const displayModel = item ? String(item.model || '').replace(/\s*\+?\s*보조배터리/g, '').trim() : '';
+                const displayModel = item ? modelWithLens(String(item.model || '').replace(/\s*\+?\s*보조배터리/g, '').trim(), item.memo) : '';
 
                 const card = document.createElement('div');
                 card.className = "flex items-center justify-between p-3 bg-white border border-slate-100 rounded-xl shadow-sm gap-2";
@@ -6262,10 +6278,10 @@
                 const start = formatMD(item.startDate);
                 const end = formatMD(item.endDate);
                 
-                const displayModel = String(item.model || '').replace(/\r?\n|\r/g, ' ').replace(/\s*\+?\s*보조배터리/g, '').trim();
+                const displayModel = modelWithLens(String(item.model || '').replace(/\r?\n|\r/g, ' ').replace(/\s*\+?\s*보조배터리/g, '').trim(), item.memo);
                 const hasBattery = String(item.model || '').includes('보조배터리');
                 const trackingDisplay = item.trackingNumber ? item.trackingNumber : '입력';
-                const hasMemo = item.memo ? true : false;
+                const hasMemo = stripLensMemo(item.memo) ? true : false;
                 
                 const cleanModelForBorder = String(item.model || '').toUpperCase().replace(/\s*\+?\s*보조배터리/g, '').trim();
                 const isAssigned = /\d$/.test(cleanModelForBorder);
@@ -6346,8 +6362,7 @@
                         <div class="flex items-center gap-1 flex-1 min-w-0">
                             <span class="text-[16px] font-black text-slate-900 truncate">${item.name}</span>
                             ${isBlMatch ? `<span class="blacklist-badge" title="블랙리스트에 등록된 이름/연락처입니다">🚨 사기</span>` : ''}
-                            ${/렌즈/.test(String(item.memo || '')) ? `<span class="text-[10px] bg-sky-50 text-sky-700 border border-sky-200 px-1.5 py-0.5 rounded font-bold shrink-0" title="300U 렌즈">📷 ${escapeHtml((String(item.memo).match(/렌즈\s*([^/\n]+)/) || ['', ''])[1].trim())}</span>` : ''}
-                            ${hasMemo ? `<span class="text-[10px] bg-slate-100 text-slate-500 border border-slate-200 px-1.5 py-0.5 rounded font-bold shadow-sm shrink-0" title="${item.memo}">📝</span>` : ''}
+                            ${hasMemo ? `<span class="text-[10px] bg-slate-100 text-slate-500 border border-slate-200 px-1.5 py-0.5 rounded font-bold shadow-sm shrink-0" title="${escapeHtml(stripLensMemo(item.memo))}">📝</span>` : ''}
                         </div>
                         ${phoneDigits ? `<a onclick="event.stopPropagation()" href="tel:${phoneDigits}" class="text-slate-500 font-bold text-[13px] font-tnum whitespace-nowrap shrink-0 active:text-blue-600">📞 ${item.phone}</a>` : `<span class="text-slate-400 font-bold text-[13px] shrink-0">📞 -</span>`}
                     </div>
@@ -7164,7 +7179,7 @@
             document.getElementById('edit-delivery').value = item.delivery || '';
             document.getElementById('edit-return-way').value = item.returnWay || '';
             document.getElementById('edit-tracking').value = item.trackingNumber || '';
-            document.getElementById('edit-memo').value = item.memo || '';
+            document.getElementById('edit-memo').value = stripLensMemo(item.memo);
             document.getElementById('edit-price').value = (item.totalPrice || 0);
             document.getElementById('edit-account').value = item.account || (findOriginByRef(item) || {}).account || '';
 
@@ -7269,7 +7284,7 @@
                 startDate: document.getElementById('edit-start').value, endDate: document.getElementById('edit-end').value, 
                 delivery: document.getElementById('edit-delivery').value, returnWay: document.getElementById('edit-return-way').value, 
                 status: document.getElementById('edit-status-val').value, tracking: document.getElementById('edit-tracking').value,
-                model: finalModel, memo: document.getElementById('edit-memo').value, totalPrice: document.getElementById('edit-price').value,
+                model: finalModel, memo: withLensMemo(document.getElementById('edit-memo').value, (allData.find(d => String(d.row) === String(rowId)) || {}).memo), totalPrice: document.getElementById('edit-price').value,
                 review: document.getElementById('edit-review-event').value, account: document.getElementById('edit-account').value
             };
 
