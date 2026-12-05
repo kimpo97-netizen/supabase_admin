@@ -1346,6 +1346,11 @@
             return base ? lens + ' / ' + base : lens;
         }
         function modelWithLens(model, memo) { const t = getLensTag(memo); return t && model ? model + '+' + t : model; }
+        // [NEW] 2026-12-05 알림톡 #{모델}: 렌즈가 있으면 300U+200mm / 300U+400mm / 300U+200+400mm
+        // [CHANGED] 2026-12-05 알림톡은 약어 대신 상품명 (23U·23U12 → 갤럭시 S23울트라, 300U → 비보 X300 울트라)
+        const ALIM_MODEL_NAMES = [['300U', '비보 X300 울트라'], ['17PM', '아이폰 17프로맥스'], ['18PM', '아이폰 18프로맥스'], ['17P', '아이폰 17프로'], ['18P', '아이폰 18프로'], ['23U', '갤럭시 S23울트라'], ['24U', '갤럭시 S24울트라'], ['25U', '갤럭시 S25울트라'], ['26U', '갤럭시 S26울트라']];
+        function alimFullModel(model) { const s = String(model || '').trim(); const hit = ALIM_MODEL_NAMES.find(([k]) => s.toUpperCase().startsWith(k)); return hit ? hit[1] : s; }
+        function alimModel(model, memo) { const name = alimFullModel(model); const t = getLensTag(memo); if (!t || !name) return name; return name + '+' + (t === 'ALL' ? '200+400mm' : t + 'mm'); }
         function escapeHtml(str) {
             return String(str == null ? '' : str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         }
@@ -5344,7 +5349,7 @@
                     // [NEW] 확정으로 새로 바뀌는 실제 예약건(예약관리 신청건 제외) → 예약확정 안내 알림톡 발송 대상으로 기록
                     if (newStatus === '확정' && prevStatus !== '확정' && (!category || category === '예약신청')) {
                         bookingConfirmedNotifyTargets.push({
-                            phone: item.phone, name: item.name, model: item.model, scheduleName: item.scheduleName,
+                            phone: item.phone, name: item.name, model: alimModel(item.model, item.memo), scheduleName: item.scheduleName,
                             review: item.review, startDate: item.startDate, delivery: item.delivery,
                             endDate: item.endDate, returnWay: item.returnWay, row: item.row
                         });
@@ -5775,7 +5780,7 @@
                     const newTracking = trackingNumbers[i];
                     // [NEW] 확정 상태 + 송장번호가 실제로 바뀌는 건만 알림톡 발송 대상으로 기록
                     if (item.status === '확정' && newTracking && item.trackingNumber !== newTracking) {
-                        deliveryNotifyTargets.push({ phone: item.phone, name: item.name, model: item.model, tracking: newTracking });
+                        deliveryNotifyTargets.push({ phone: item.phone, name: item.name, model: alimModel(item.model, item.memo), tracking: newTracking });
                     }
                     allData[targetIndex].trackingNumber = newTracking;
                     updates.push({ row: rowId, tracking: newTracking, orderTime: item.orderTime, phone: item.phone });
@@ -6682,7 +6687,7 @@
                     if(data.result !== 'success') throw new Error("서버 오류");
                     // [NEW] 확정 상태에서 송장번호가 새로 등록/변경되면 배송 시작 안내 알림톡 발송
                     if (item.status === '확정' && newTracking !== '') {
-                        sendDeliveryStartAlimtalk(item.phone, item.name, item.model, newTracking);
+                        sendDeliveryStartAlimtalk(item.phone, item.name, alimModel(item.model, item.memo), newTracking);
                     }
                 })
                 .catch(err => {
@@ -7455,7 +7460,7 @@
 
                     // 확정 + 송장번호 등록/변경 → 배송 시작 안내(배송조회 버튼 포함)
                     if (newStatus === '확정' && newTracking !== '' && (oldStatus !== '확정' || oldTracking !== newTracking)) {
-                        sendDeliveryStartAlimtalk(payload.phone, payload.name, payload.model, newTracking);
+                        sendDeliveryStartAlimtalk(payload.phone, payload.name, alimModel(payload.model, payload.memo), newTracking);
                     }
 
                     // 대기/대기중으로 변경 → 대기 등록 안내
@@ -7485,7 +7490,7 @@
                         sendAdminAlimtalk('booking_confirmed', payload.phone, {
                             '#{이름}': payload.name || '',
                             '#{연락처}': payload.phone || '',
-                            '#{모델}': payload.model || '',
+                            '#{모델}': alimModel(payload.model, payload.memo),
                             '#{일정명}': payload.scheduleName || '',
                             '#{리뷰}': payload.review || '',
                             '#{수령일}': payload.startDate || '',
