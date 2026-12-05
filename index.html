@@ -2753,7 +2753,7 @@
             const cursor = new Date(start);
             while (cursor <= end) {
                 const key = settingsDateKey(cursor.getFullYear(), cursor.getMonth() + 1, cursor.getDate());
-                const used = ranges.filter(r => cursor >= r.start && cursor <= r.end).length;
+                const used = countUsedOn(ranges, cursor);
                 // remaining = total + adjust - used  =>  adjust = newRemaining - total + used
                 const delta = newRemaining - total + used;
                 if (delta === 0) delete modelAdjust[key]; else modelAdjust[key] = delta;
@@ -2800,7 +2800,21 @@
             if (!start || !end) return null;
             const occStart = new Date(start);
             occStart.setDate(occStart.getDate() - 1);
-            return { start: occStart, end };
+            // [NEW] 2026-12-05 당일반납은 반납일 저녁에 돌아오므로, 그날 '하루 전 출고'가 필요한 다음 예약에 그대로 쓸 수 있음
+            return { start: occStart, end, sameDayEnd: String(item.returnWay || '').includes('당일') };
+        }
+        // [NEW] 2026-12-05 하루 재고 사용 대수 = 그날 걸친 예약 수 − (그날 당일반납으로 돌아오는 대수와 그날 출고(수령 하루 전)되는 대수 중 작은 값)
+        // 예) 1/14 당일반납 1건 + 1/15 대여 1건(1/14 출고) → 1/14은 1대만 사용 → 1/15 대여 가능
+        function countUsedOn(ranges, d) {
+            const t = d.getTime();
+            let used = 0, back = 0, out = 0;
+            ranges.forEach(r => {
+                if (t < r.start.getTime() || t > r.end.getTime()) return;
+                used++;
+                if (r.sameDayEnd && t === r.end.getTime() && r.start.getTime() !== t) back++;
+                if (t === r.start.getTime()) out++;
+            });
+            return used - Math.min(back, out);
         }
         // 재고 계산 대상: 상태가 예약신청/확정/대기인 "원예약"만 (연장·백업·변경·취소·주소변경 신청건은 원예약 날짜에 이미 반영되므로 제외)
         function getInventoryOccupancy() {
@@ -2868,7 +2882,7 @@
 
                 const cells = MODEL_LIST.map(m => {
                     const total = stock[m];
-                    const used = occupancy[m].filter(r => d >= r.start && d <= r.end).length;
+                    const used = countUsedOn(occupancy[m], d);
                     const dayKey = settingsDateKey(d.getFullYear(), d.getMonth() + 1, d.getDate());
                     const avail = total + (getStockAdjustments(m)[dayKey] || 0) - used;
                     let cls = 'text-emerald-700';
@@ -2919,7 +2933,7 @@
             let run = null;
             for (let i = 0; i < lookaheadDays; i++) {
                 const d = new Date(today); d.setDate(d.getDate() + i);
-                const used = ranges.filter(r => d >= r.start && d <= r.end).length;
+                const used = countUsedOn(ranges, d);
                 const dayKey = settingsDateKey(d.getFullYear(), d.getMonth() + 1, d.getDate());
                 const remaining = total + (adjust[dayKey] || 0) - used;
                 if (remaining <= threshold) {
@@ -2963,13 +2977,19 @@
                 const ranges = occupancy[model];
                 const adjust = getStockAdjustments(model);
                 const merged = findCriticalRanges(ranges, total, threshold, LOW_STOCK_LOOKAHEAD_DAYS, adjust);
+                // [NEW] 2026-12-05 품절(마감) 구간은 30일이 아니라 자동마감과 같은 기간(STOCK_CLOSURE_LOOKAHEAD_DAYS) 전체를 표시
+                findCriticalRanges(ranges, total, 0, STOCK_CLOSURE_LOOKAHEAD_DAYS, adjust).forEach(c => {
+                    const hit = merged.find(r => r.start <= c.end && r.end >= c.start);
+                    if (!hit) merged.push({ start: c.start, end: c.end });
+                    else if (c.end > hit.end) hit.end = c.end;
+                });
 
                 // 합쳐진 구간 안에서 실제로 가장 심각했던(최소) 잔여 대수를 다시 계산해 대표값으로 사용
                 merged.forEach(r => {
                     let remaining = Infinity;
                     const cursor = new Date(r.start);
                     while (cursor <= r.end) {
-                        const used = ranges.filter(res => cursor >= res.start && cursor <= res.end).length;
+                        const used = countUsedOn(ranges, cursor);
                         const dayKey = settingsDateKey(cursor.getFullYear(), cursor.getMonth() + 1, cursor.getDate());
                         remaining = Math.min(remaining, total + (adjust[dayKey] || 0) - used);
                         cursor.setDate(cursor.getDate() + 1);
