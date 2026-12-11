@@ -3392,6 +3392,68 @@
             setTimeout(() => { const inp = document.getElementById('stock-adjust-input'); if (inp) { inp.focus(); inp.select(); } }, 50);
         }
         // [NEW] 재고 부족 임박 항목 클릭: 다른 필터를 모두 초기화하고 그 기간에 해당 모델 재고를 차지한 예약만 표시
+        // [NEW] 2026-12-12 날짜 마감 화면에서 '품절(자동)' → 고른 날짜만 보유 대수를 +N대 (stock_date_counts에 저장)
+        function stockAddRows(model, keys, add) {
+            const occupancy = getInventoryOccupancy();
+            return keys.map(k => {
+                const d = parseDateKeyToDate(k);
+                const total = getDayStockTotal(model, k);
+                const manual = getManualAdjustments(model)[k] || 0;
+                const used = d ? countUsedOn(occupancy[model] || [], d) : 0;
+                return { k, d, total, manual, used, remaining: total + manual - used, newTotal: total + manual + add };
+            }).filter(r => r.d).sort((a, b) => a.d - b.d);
+        }
+        function openStockAddForDates(model) {
+            const keys = getActiveDateKeys();
+            if (!model || !keys.length) return;
+            const wd = ['일', '월', '화', '수', '목', '금', '토'];
+            const fmt = d => `${d.getMonth() + 1}/${d.getDate()}(${wd[d.getDay()]})`;
+            const html = `
+                <div class="text-left mb-3">
+                    <label class="block text-xs font-bold text-slate-500 mb-1.5">추가할 대수 (고른 날짜 ${keys.length}일에 똑같이 더해요)</label>
+                    <div class="flex items-center gap-2">
+                        <button type="button" id="stock-add-minus" class="w-12 h-12 rounded-xl bg-slate-100 text-slate-700 font-black text-xl">−</button>
+                        <input id="stock-add-input" type="number" min="1" value="1" class="flex-1 min-w-0 h-12 rounded-xl border border-slate-200 text-center font-black text-lg outline-none focus:border-indigo-400">
+                        <button type="button" id="stock-add-plus" class="w-12 h-12 rounded-xl bg-slate-100 text-slate-700 font-black text-xl">+</button>
+                    </div>
+                </div>
+                <div class="text-left text-[11px] font-bold text-slate-400 mb-1">날짜별 미리보기 (보유 · 잔여)</div>
+                <div id="stock-add-preview" class="text-left border border-slate-200 rounded-xl max-h-56 overflow-y-auto mb-3"></div>
+                <div class="flex gap-3">
+                    <button onclick="closeAppModal()" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3.5 rounded-xl text-base transition-colors">취소</button>
+                    <button id="stock-add-confirm-btn" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3.5 rounded-xl text-base transition-all">추가</button>
+                </div>`;
+            setupModal(`${model} 수량 추가`, '고른 날짜만 보유 대수를 늘려요. 다른 날짜와 모델별 보유 대수는 그대로예요.', '📦', html);
+            const inp = document.getElementById('stock-add-input');
+            const getN = () => Math.max(1, parseInt(inp.value, 10) || 0);
+            const draw = () => {
+                const n = getN();
+                document.getElementById('stock-add-preview').innerHTML = stockAddRows(model, keys, n).map(r => `
+                    <div class="flex items-center gap-2 px-3 py-2 border-b border-slate-100 last:border-0 text-[12.5px]">
+                        <span class="flex-1 font-bold text-slate-700">${fmt(r.d)}</span>
+                        <span class="text-slate-500">보유 <b class="text-slate-400">${r.total + r.manual}</b> → <b class="text-indigo-600">${r.newTotal}</b></span>
+                        <span class="w-[86px] text-right text-slate-500">잔여 <b class="${r.remaining <= 0 ? 'text-rose-500' : 'text-slate-500'}">${r.remaining}</b> → <b class="${r.remaining + n > 0 ? 'text-emerald-600' : 'text-rose-500'}">${r.remaining + n}</b></span>
+                    </div>`).join('');
+                document.getElementById('stock-add-confirm-btn').textContent = `${n}대 추가`;
+            };
+            document.getElementById('stock-add-minus').onclick = () => { inp.value = Math.max(1, getN() - 1); draw(); };
+            document.getElementById('stock-add-plus').onclick = () => { inp.value = getN() + 1; draw(); };
+            inp.oninput = draw;
+            inp.onkeydown = e => { if (e.key === 'Enter') document.getElementById('stock-add-confirm-btn').click(); };
+            draw();
+            document.getElementById('stock-add-confirm-btn').onclick = async () => {
+                const n = getN();
+                const rows = stockAddRows(model, keys, n);
+                const next = cloneSettings((settingsDraft && settingsDraft.stock_date_counts) || {});
+                next[model] = next[model] || {};
+                rows.forEach(r => { next[model][r.k] = r.newTotal; });
+                closeAppModal();
+                // 수동 조정이 있던 날짜는 그 값을 보유 대수에 합쳐서 넣고 수동 조정은 지워요 (잔여 = 기존 잔여 + n)
+                const ok = await sdcPersist(next, '', rows.map(r => ({ m: model, k: r.k })));
+                if (ok) showToast(`${model} · ${rows.length === 1 ? fmt(rows[0].d) : rows.length + '일'} ${n}대 추가했어요`);
+            };
+            setTimeout(() => { try { inp.focus(); inp.select(); } catch (e) {} }, 50);
+        }
         function filterByLowStock(model, startKey, endKey) {
             const start = parseDateKeyToDate(startKey);
             const end = parseDateKeyToDate(endKey);
@@ -3765,7 +3827,8 @@
                 note = '📦 표시는 재고 부족(품절)으로 자동 마감된 모델이에요. 직접 끄고 켤 수도 있지만, 재고가 남아있는 한 다음 계산 때 다시 자동으로 켜져요.';
                 const blocked = settingsDraft.blocked_schedule || {};
                 const stockBlocked = settingsDraft.stock_blocked_schedule || {}; // [NEW] 재고 품절 자동 마감
-                items = SETTINGS_MODELS.map(m => ({
+                items = SETTINGS_MODELS.map((m, mi) => ({
+                    stockModel: MODEL_LIST[mi], // [NEW] 2026-12-12 품절(자동) → 이 날짜만 수량 추가
                     label: m, on: keys.length > 0 && keys.every(k => (blocked[m] || []).includes(k)),
                     toggle: `toggleSettingModel('${encodeURIComponent(m)}')`,
                     autoNote: (keys.length > 0 && keys.every(k => (stockBlocked[m] || []).includes(k))) ? '📦 재고 품절로 자동 마감됨' : ''
@@ -3820,7 +3883,9 @@
                             <span class="block text-[13.5px] font-bold text-slate-800 truncate">${it.label}</span>
                             ${it.autoNote ? `<span class="block text-[10.5px] font-bold text-amber-600 mt-0.5">${it.autoNote}</span>` : ''}
                         </span>
-                        <span class="shrink-0 text-[12px] font-black px-3 py-1 rounded-full ${pill}">${pillText}</span>
+                        ${(it.stockModel && it.autoNote && !stateOn)
+                            ? `<span role="button" onclick="event.stopPropagation(); openStockAddForDates('${it.stockModel}')" class="shrink-0 text-[12px] font-black px-3 py-1 rounded-full bg-amber-500 text-white hover:bg-amber-600 whitespace-nowrap">품절(자동) · 수량 추가</span>`
+                            : `<span class="shrink-0 text-[12px] font-black px-3 py-1 rounded-full ${pill}">${pillText}</span>`}
                     </button>`;
             }).join('');
 
