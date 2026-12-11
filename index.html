@@ -2742,9 +2742,30 @@
         }
         // [NEW] 재고 부족 임박에서 특정 날짜(모델)의 잔여 수량을 관리자가 직접 조정할 수 있게 하는 보정값.
         // 보유 대수(stock_counts)를 그대로 두고, 날짜별로 "+N/-N"만큼 더해서 계산에 반영합니다.
-        function getStockAdjustments(model) {
+        function getManualAdjustments(model) {
             const all = (settingsDraft && settingsDraft.stock_manual_adjust) || {};
             return all[model] || {};
+        }
+        // [NEW] 2026-12-12 날짜별 보유 대수 (admin_settings.stock_date_counts = { 모델: { 'YYYY-M-D': 대수 } })
+        //   설정한 날짜는 '모델별 보유 대수' 대신 이 값을 보유 대수로 사용해요. (서버 compute_stock_closure도 같은 규칙)
+        function getDateStockCounts(model) {
+            const all = (settingsDraft && settingsDraft.stock_date_counts) || {};
+            return all[model] || {};
+        }
+        function getDayStockTotal(model, dayKey) {
+            const v = getDateStockCounts(model)[dayKey];
+            return (v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v))) ? Number(v) : getStockCounts()[model];
+        }
+        // 계산용 보정값 = 수동 조정 + (날짜별 보유 대수 − 모델별 보유 대수)
+        function getStockAdjustments(model) {
+            const out = { ...getManualAdjustments(model) };
+            const base = getStockCounts()[model];
+            const dc = getDateStockCounts(model);
+            Object.keys(dc).forEach(k => {
+                const v = Number(dc[k]);
+                if (Number.isFinite(v)) out[k] = (out[k] || 0) + (v - base);
+            });
+            return out;
         }
         // 잔여 수량을 newRemaining으로 맞추기 위해 필요한 보정값을 날짜 구간 전체에 적용
         // [FIX] settingsDraft에만 담아두면 "저장" 버튼을 누르기 전까지는 서버에 반영되지 않아서,
@@ -2767,7 +2788,7 @@
                 const key = settingsDateKey(cursor.getFullYear(), cursor.getMonth() + 1, cursor.getDate());
                 const used = countUsedOn(ranges, cursor);
                 // remaining = total + adjust - used  =>  adjust = newRemaining - total + used
-                const delta = newRemaining - total + used;
+                const delta = newRemaining - getDayStockTotal(model, key) + used; // [CHANGED] 2026-12-12 날짜별 보유 대수 기준
                 if (delta === 0) delete modelAdjust[key]; else modelAdjust[key] = delta;
                 cursor.setDate(cursor.getDate() + 1);
             }
@@ -2864,6 +2885,142 @@
                 </div>
             `).join('');
             renderStockAdjustReset();
+            renderStockDateCounts();
+        }
+        // [NEW] 2026-12-12 날짜를 골라 그 날짜(기간)의 모델별 보유 대수 설정
+        let sdcStart = '', sdcEnd = '';
+        function sdcIsoToKey(iso) { const p = String(iso || '').split('-').map(Number); return p.length === 3 && p[0] ? settingsDateKey(p[0], p[1], p[2]) : ''; }
+        function sdcKeyToDate(k) { return parseDateKeyToDate(k); }
+        function sdcFmt(d) { const wd = ['일', '월', '화', '수', '목', '금', '토']; return `${d.getMonth() + 1}/${d.getDate()}(${wd[d.getDay()]})`; }
+        function sdcIso(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+        function sdcRangeKeys() {
+            const s = sdcKeyToDate(sdcIsoToKey(sdcStart)); if (!s) return [];
+            let e = sdcKeyToDate(sdcIsoToKey(sdcEnd || sdcStart)) || s;
+            if (e < s) e = s;
+            const keys = []; const c = new Date(s);
+            while (c <= e && keys.length < 400) { keys.push(settingsDateKey(c.getFullYear(), c.getMonth() + 1, c.getDate())); c.setDate(c.getDate() + 1); }
+            return keys;
+        }
+        function getDateCountGroups() {
+            // 같은 모델·같은 대수가 이어진 날짜는 한 줄로 묶어서 보여줘요
+            const all = (settingsDraft && settingsDraft.stock_date_counts) || {};
+            const groups = [];
+            MODEL_LIST.concat(Object.keys(all).filter(m => !MODEL_LIST.includes(m))).forEach(m => {
+                const keys = Object.keys(all[m] || {}).map(k => ({ k, d: sdcKeyToDate(k), v: Number(all[m][k]) })).filter(x => x.d).sort((a, b) => a.d - b.d);
+                keys.forEach(x => {
+                    const g = groups.length && groups[groups.length - 1];
+                    if (g && g.m === m && g.v === x.v && (x.d - g.end) === 86400000) { g.end = x.d; g.keys.push(x.k); }
+                    else groups.push({ m, v: x.v, start: x.d, end: x.d, keys: [x.k] });
+                });
+            });
+            return groups.sort((a, b) => a.start - b.start || MODEL_LIST.indexOf(a.m) - MODEL_LIST.indexOf(b.m));
+        }
+        function renderStockDateCounts() {
+            const box = document.getElementById('stock-date-counts');
+            const anchor = document.getElementById('stock-adjust-reset-row');
+            if (!box || !anchor) return;
+            if (box.previousElementSibling !== anchor) anchor.insertAdjacentElement('afterend', box);
+            if (!sdcStart) { const t = new Date(); sdcStart = sdcIso(t); sdcEnd = sdcStart; }
+            const keys = sdcRangeKeys();
+            const firstKey = keys[0];
+            const base = getStockCounts();
+            const today = new Date(); today.setHours(0, 0, 0, 0);
+            const groups = getDateCountGroups();
+            const inputs = MODEL_LIST.map(m => {
+                const vals = keys.map(k => getDateStockCounts(m)[k]);
+                const same = vals.every(v => v === vals[0]);
+                const val = vals.length && vals[0] !== undefined && same ? vals[0] : '';
+                const mixed = !same;
+                return `<div class="flex flex-col gap-1">
+                    <label class="text-[11px] font-bold text-slate-400 text-center">${m}</label>
+                    <input type="number" min="0" data-sdc="${m}" value="${val}" placeholder="${mixed ? '섞임' : base[m]}" class="h-10 rounded-lg border ${val !== '' ? 'border-indigo-300 bg-indigo-50/50 text-indigo-700' : 'border-slate-200 text-slate-800'} text-center font-bold text-sm outline-none focus:border-indigo-400 placeholder:text-slate-300">
+                </div>`;
+            }).join('');
+            const list = groups.length ? groups.map((g, i) => {
+                const past = g.end < today;
+                const range = g.start.getTime() === g.end.getTime() ? sdcFmt(g.start) : `${sdcFmt(g.start)} ~ ${sdcFmt(g.end)}`;
+                return `<div class="flex items-center gap-2 px-3 py-2 border-b border-slate-100 last:border-0">
+                    <span class="flex-1 text-[12.5px] font-bold ${past ? 'text-slate-400' : 'text-slate-700'}">${g.start.getFullYear()}. ${range}${past ? ' <span class="text-[10.5px] text-slate-400">지난 날짜</span>' : ''}</span>
+                    <span class="text-[12px] font-black text-slate-500 w-12 text-center">${g.m}</span>
+                    <span class="text-[12px] font-black text-indigo-600 w-10 text-right">${g.v}대</span>
+                    <button type="button" onclick="sdcEditGroup(${i})" class="text-[11px] font-bold px-2 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200">수정</button>
+                    <button type="button" onclick="sdcDeleteGroup(${i})" class="text-[11px] font-bold px-2 py-1 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100">삭제</button>
+                </div>`;
+            }).join('') : '<div class="px-3 py-3 text-[12px] text-slate-400 text-center">설정한 날짜가 없어요</div>';
+            box.className = 'mb-4 p-3 rounded-xl border border-slate-200 bg-white';
+            box.innerHTML = `<div class="text-[12px] font-black text-slate-600 mb-0.5">📅 날짜별 보유 대수</div>
+                <div class="text-[11px] text-slate-400 leading-snug mb-2">고른 날짜(기간)만 위 '모델별 보유 대수' 대신 아래 대수로 계산해요. 비워 두면 기본 대수를 써요.</div>
+                <div class="flex items-center gap-1.5 mb-2">
+                    <input type="date" id="sdc-start" value="${sdcStart}" class="flex-1 min-w-0 h-9 px-2 rounded-lg border border-slate-200 text-[12.5px] font-bold text-slate-700 outline-none focus:border-indigo-400">
+                    <span class="text-slate-400 text-[12px]">~</span>
+                    <input type="date" id="sdc-end" value="${sdcEnd}" min="${sdcStart}" class="flex-1 min-w-0 h-9 px-2 rounded-lg border border-slate-200 text-[12.5px] font-bold text-slate-700 outline-none focus:border-indigo-400">
+                </div>
+                <div class="text-[11px] font-bold text-slate-400 mb-1.5">${keys.length ? (keys.length === 1 ? sdcFmt(sdcKeyToDate(firstKey)) : `${sdcFmt(sdcKeyToDate(firstKey))} ~ ${sdcFmt(sdcKeyToDate(keys[keys.length - 1]))} (${keys.length}일)`) : '날짜를 골라 주세요'} 보유 대수</div>
+                <div class="grid ${document.getElementById('stock-count-inputs').className.includes('sm:grid-cols-6') ? 'grid-cols-3 sm:grid-cols-6' : 'grid-cols-3'} gap-2 mb-2">${inputs}</div>
+                <button type="button" id="sdc-save" ${keys.length ? '' : 'disabled'} class="w-full h-10 rounded-xl bg-indigo-600 text-white font-black text-[13px] disabled:opacity-40 mb-3">이 날짜에 적용</button>
+                <div class="text-[11px] font-bold text-slate-400 mb-1.5">설정한 날짜 ${groups.reduce((n, g) => n + g.keys.length, 0)}일</div>
+                <div class="border border-slate-200 rounded-xl max-h-60 overflow-y-auto">${list}</div>`;
+            box.querySelector('#sdc-start').onchange = e => { sdcStart = e.target.value; if (!sdcEnd || sdcEnd < sdcStart) sdcEnd = sdcStart; renderStockDateCounts(); };
+            box.querySelector('#sdc-end').onchange = e => { sdcEnd = e.target.value && e.target.value >= sdcStart ? e.target.value : sdcStart; renderStockDateCounts(); };
+            box.querySelector('#sdc-save').onclick = () => sdcSaveRange();
+        }
+        // touched = [{ m, k }] 보유 대수를 바꾼 모델·날짜 — 그 날짜의 수동 조정(잔여 보정)은 예전 대수 기준이라 함께 지워요
+        async function sdcPersist(next, msg, touched) {
+            const manual = cloneSettings((settingsDraft && settingsDraft.stock_manual_adjust) || {});
+            let manualCleared = 0;
+            (touched || []).forEach(({ m, k }) => {
+                if (manual[m] && manual[m][k] !== undefined) { delete manual[m][k]; manualCleared++; if (!Object.keys(manual[m]).length) delete manual[m]; }
+            });
+            const now = new Date().toISOString();
+            const rows = [{ key: 'stock_date_counts', value: next, updated_at: now }];
+            if (manualCleared) rows.push({ key: 'stock_manual_adjust', value: manual, updated_at: now });
+            const { error } = await sb.from('admin_settings').upsert(rows, { onConflict: 'key' });
+            if (error) { console.error('날짜별 보유 대수 저장 실패:', error); showToast('저장 실패: ' + (error.message || '')); return false; }
+            adminSettings.stock_date_counts = next;
+            settingsDraft.stock_date_counts = next;
+            if (manualCleared) { adminSettings.stock_manual_adjust = manual; settingsDraft.stock_manual_adjust = manual; msg = (msg || '') + ` · 그 날짜 수동 조정 ${manualCleared}건도 지웠어요`; }
+            renderStockInputs();
+            renderInventoryTable();
+            renderLowStockAlerts();
+            syncStockClosureToHomepage();
+            if (msg) showToast(msg);
+            return true;
+        }
+        async function sdcSaveRange() {
+            const keys = sdcRangeKeys();
+            if (!keys.length) return;
+            const next = cloneSettings((settingsDraft && settingsDraft.stock_date_counts) || {});
+            let changed = 0;
+            const touched = [];
+            document.querySelectorAll('#stock-date-counts [data-sdc]').forEach(inp => {
+                const m = inp.dataset.sdc;
+                const raw = String(inp.value).trim();
+                if (raw === '' && inp.placeholder === '섞임') return; // 날짜마다 다른 값이면 비워 둔 칸은 그대로 둠
+                const v = raw === '' ? null : Math.max(0, parseInt(raw, 10) || 0);
+                keys.forEach(k => {
+                    const cur = next[m] && next[m][k];
+                    if (v === null) { if (cur !== undefined) { delete next[m][k]; changed++; touched.push({ m, k }); } }
+                    else if (cur !== v) { next[m] = next[m] || {}; next[m][k] = v; changed++; touched.push({ m, k }); }
+                });
+                if (next[m] && !Object.keys(next[m]).length) delete next[m];
+            });
+            if (!changed) { showToast('바뀐 내용이 없어요'); return; }
+            const btn = document.getElementById('sdc-save'); if (btn) { btn.disabled = true; btn.textContent = '저장 중...'; }
+            await sdcPersist(next, keys.length === 1 ? `${sdcFmt(sdcKeyToDate(keys[0]))} 보유 대수를 저장했어요` : `${keys.length}일 보유 대수를 저장했어요`, touched);
+        }
+        function sdcEditGroup(i) {
+            const g = getDateCountGroups()[i]; if (!g) return;
+            sdcStart = sdcIso(g.start); sdcEnd = sdcIso(g.end);
+            renderStockDateCounts();
+            const inp = document.querySelector(`#stock-date-counts [data-sdc="${g.m}"]`);
+            if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus(); }
+        }
+        async function sdcDeleteGroup(i) {
+            const g = getDateCountGroups()[i]; if (!g) return;
+            const next = cloneSettings((settingsDraft && settingsDraft.stock_date_counts) || {});
+            g.keys.forEach(k => { if (next[g.m]) delete next[g.m][k]; });
+            if (next[g.m] && !Object.keys(next[g.m]).length) delete next[g.m];
+            await sdcPersist(next, `${g.m} ${g.keys.length}일 설정을 지웠어요 (기본 대수로 계산)`, g.keys.map(k => ({ m: g.m, k })));
         }
         // [NEW] 2026-12-12 날짜별 수동 조정(stock_manual_adjust) 건수 표시 + 한 번에 리셋
         function countStockAdjustments() {
@@ -2990,14 +3147,15 @@
                 const rowBg = isToday ? 'bg-indigo-50/60' : 'bg-white';
 
                 const cells = MODEL_LIST.map(m => {
-                    const total = stock[m];
-                    const used = countUsedOn(occupancy[m], d);
                     const dayKey = settingsDateKey(d.getFullYear(), d.getMonth() + 1, d.getDate());
-                    const avail = total + (getStockAdjustments(m)[dayKey] || 0) - used;
+                    const total = getDayStockTotal(m, dayKey); // [CHANGED] 2026-12-12 날짜별 보유 대수
+                    const isDateCount = getDateStockCounts(m)[dayKey] !== undefined;
+                    const used = countUsedOn(occupancy[m], d);
+                    const avail = total + (getManualAdjustments(m)[dayKey] || 0) - used;
                     let cls = 'text-emerald-700';
                     if (avail <= 0) cls = 'text-rose-600 font-black';
                     else if (avail <= 3) cls = 'text-amber-600 font-bold';
-                    return `<td class="px-2.5 py-1.5 text-center font-tnum font-bold ${cls}">${avail}<span class="text-slate-300 font-normal">/${total}</span></td>`;
+                    return `<td class="px-2.5 py-1.5 text-center font-tnum font-bold ${cls}">${avail}<span class="${isDateCount ? 'text-indigo-400 font-bold' : 'text-slate-300 font-normal'}">/${total}</span></td>`;
                 }).join('');
 
                 return `<tr class="border-t border-slate-100 ${rowBg}">
@@ -8488,6 +8646,7 @@
                     <div class="text-[11px] font-bold text-slate-400 mb-1.5">모델별 보유 대수</div>
                     <!-- [NEW] 2026-12-12 날짜별 수동 조정 리셋 -->
                     <div id="stock-adjust-reset-row" class="hidden"></div>
+                    <div id="stock-date-counts" class="hidden"></div>
                     <div id="stock-count-inputs" class="grid grid-cols-3 gap-2 mb-4"></div>
 
                     <div class="flex items-center justify-between mb-2">
