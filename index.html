@@ -2863,6 +2863,103 @@
                     <input type="number" min="0" value="${stock[m]}" onchange="setStockCount('${m}', this.value)" class="h-10 rounded-lg border border-slate-200 text-center font-bold text-slate-800 text-sm outline-none focus:border-indigo-400">
                 </div>
             `).join('');
+            renderStockAdjustReset();
+        }
+        // [NEW] 2026-12-12 날짜별 수동 조정(stock_manual_adjust) 건수 표시 + 한 번에 리셋
+        function countStockAdjustments() {
+            const all = (settingsDraft && settingsDraft.stock_manual_adjust) || {};
+            return Object.keys(all).reduce((n, m) => n + Object.keys(all[m] || {}).length, 0);
+        }
+        function renderStockAdjustReset() {
+            const row = document.getElementById('stock-adjust-reset-row');
+            const inputs = document.getElementById('stock-count-inputs');
+            if (!row || !inputs) return;
+            if (row.previousElementSibling !== inputs) inputs.insertAdjacentElement('afterend', row);
+            const n = countStockAdjustments();
+            row.className = 'flex items-center justify-between gap-2 -mt-2 mb-4 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200';
+            row.innerHTML = `<span class="text-[12px] font-bold text-slate-500">날짜별 수동 조정 <b class="${n ? 'text-indigo-600' : 'text-slate-400'}">${n}건</b></span>
+                <button type="button" onclick="resetStockAdjustments()" ${n ? '' : 'disabled'} class="text-[12px] font-black px-3 py-1.5 rounded-lg ${n ? 'bg-rose-50 text-rose-600 hover:bg-rose-100' : 'bg-slate-100 text-slate-300 cursor-not-allowed'}">수동 조정 리셋</button>`;
+        }
+        // 리셋 버튼 → 조정한 날짜 목록 팝업 → 고른 날짜만 리셋
+        function getStockAdjustList() {
+            const all = (settingsDraft && settingsDraft.stock_manual_adjust) || {};
+            const list = [];
+            Object.keys(all).forEach(m => Object.keys(all[m] || {}).forEach(k => {
+                const d = parseDateKeyToDate(k);
+                list.push({ m, k, v: Number(all[m][k]) || 0, t: d ? d.getTime() : 0 });
+            }));
+            const order = (typeof MODEL_LIST !== 'undefined' ? MODEL_LIST : []);
+            return list.sort((x, y) => x.t - y.t || order.indexOf(x.m) - order.indexOf(y.m));
+        }
+        function resetStockAdjustments() {
+            const list = getStockAdjustList();
+            if (!list.length) return;
+            const old = document.getElementById('stock-adjust-reset-modal'); if (old) old.remove();
+            const wd = ['일', '월', '화', '수', '목', '금', '토'];
+            const today = new Date(); today.setHours(0, 0, 0, 0);
+            const rows = list.map((it, i) => {
+                const d = new Date(it.t);
+                const past = it.t && it.t < today.getTime();
+                return `<label class="flex items-center gap-3 px-3 py-2.5 border-b border-slate-100 last:border-0 cursor-pointer hover:bg-slate-50">
+                    <input type="checkbox" class="sar-ck w-4 h-4 accent-rose-500" data-i="${i}">
+                    <span class="flex-1 text-[13px] font-bold ${past ? 'text-slate-400' : 'text-slate-700'}">${it.t ? `${d.getFullYear()}. ${d.getMonth() + 1}/${d.getDate()}(${wd[d.getDay()]})` : it.k}${past ? ' <span class="text-[10.5px] font-bold text-slate-400">지난 날짜</span>' : ''}</span>
+                    <span class="text-[12px] font-black text-slate-500 w-12 text-center">${it.m}</span>
+                    <span class="text-[12px] font-black w-10 text-right ${it.v > 0 ? 'text-indigo-600' : 'text-rose-500'}">${it.v > 0 ? '+' + it.v : it.v}대</span>
+                </label>`;
+            }).join('');
+            const wrap = document.createElement('div');
+            wrap.id = 'stock-adjust-reset-modal';
+            wrap.className = 'fixed inset-0 z-[9999] bg-black/50 flex items-center justify-center p-4';
+            wrap.innerHTML = `<div class="bg-white rounded-2xl w-full max-w-sm max-h-[80vh] flex flex-col shadow-xl">
+                <div class="px-4 pt-4 pb-2">
+                    <div class="text-[15px] font-black text-slate-800">수동 조정 리셋</div>
+                    <div class="text-[12px] text-slate-500 mt-0.5">리셋할 날짜를 고르세요. 고른 날짜는 '모델별 보유 대수' 기준으로 돌아가요.</div>
+                </div>
+                <label class="flex items-center gap-3 mx-4 px-3 py-2 rounded-lg bg-slate-50 cursor-pointer">
+                    <input type="checkbox" id="sar-all" class="w-4 h-4 accent-rose-500">
+                    <span class="text-[12.5px] font-bold text-slate-600">전체 선택 (${list.length}건)</span>
+                </label>
+                <div class="overflow-y-auto mx-4 my-2 border border-slate-200 rounded-xl">${rows}</div>
+                <div class="flex gap-2 p-4 pt-2">
+                    <button type="button" id="sar-cancel" class="flex-1 h-11 rounded-xl bg-slate-100 text-slate-600 font-bold text-sm">닫기</button>
+                    <button type="button" id="sar-go" disabled class="flex-1 h-11 rounded-xl bg-rose-500 text-white font-black text-sm disabled:opacity-40">선택 리셋</button>
+                </div>
+            </div>`;
+            document.body.appendChild(wrap);
+            const cks = [...wrap.querySelectorAll('.sar-ck')];
+            const all = wrap.querySelector('#sar-all');
+            const go = wrap.querySelector('#sar-go');
+            const sync = () => {
+                const n = cks.filter(c => c.checked).length;
+                go.disabled = !n; go.textContent = n ? `선택 리셋 (${n}건)` : '선택 리셋';
+                all.checked = n === cks.length; all.indeterminate = n > 0 && n < cks.length;
+            };
+            cks.forEach(c => c.addEventListener('change', sync));
+            all.addEventListener('change', () => { cks.forEach(c => { c.checked = all.checked; }); sync(); });
+            wrap.querySelector('#sar-cancel').onclick = () => wrap.remove();
+            wrap.addEventListener('click', e => { if (e.target === wrap) wrap.remove(); });
+            go.onclick = async () => {
+                const pick = cks.filter(c => c.checked).map(c => list[Number(c.dataset.i)]);
+                if (!pick.length) return;
+                go.disabled = true; go.textContent = '리셋 중...';
+                const next = cloneSettings(settingsDraft.stock_manual_adjust || {});
+                pick.forEach(it => {
+                    if (next[it.m]) { delete next[it.m][it.k]; if (!Object.keys(next[it.m]).length) delete next[it.m]; }
+                });
+                const { error } = await sb.from('admin_settings').upsert(
+                    { key: 'stock_manual_adjust', value: next, updated_at: new Date().toISOString() },
+                    { onConflict: 'key' }
+                );
+                if (error) { console.error('수동 조정 리셋 실패:', error); showToast('리셋 실패: ' + (error.message || '')); sync(); return; }
+                adminSettings.stock_manual_adjust = next;
+                settingsDraft.stock_manual_adjust = next;
+                wrap.remove();
+                renderStockInputs();
+                renderInventoryTable();
+                renderLowStockAlerts();
+                syncStockClosureToHomepage();
+                showToast(`수동 조정 ${pick.length}건을 리셋했어요`);
+            };
         }
         function renderInventoryTable() {
             const wrap = document.getElementById('inventory-table-wrap');
@@ -8389,6 +8486,8 @@
                         <span class="text-slate-400">수령 방법과 상관없이 택배수령처럼 계산해서 수령일 하루 전부터, 반납은 반납일까지 재고에서 제외해요.</span>
                     </p>
                     <div class="text-[11px] font-bold text-slate-400 mb-1.5">모델별 보유 대수</div>
+                    <!-- [NEW] 2026-12-12 날짜별 수동 조정 리셋 -->
+                    <div id="stock-adjust-reset-row" class="hidden"></div>
                     <div id="stock-count-inputs" class="grid grid-cols-3 gap-2 mb-4"></div>
 
                     <div class="flex items-center justify-between mb-2">
