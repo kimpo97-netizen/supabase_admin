@@ -2824,30 +2824,49 @@
             if (!y || !mo || !d) return null;
             return new Date(y, mo - 1, d);
         }
-        // 예약 1건이 실제로 "재고에서 빠져 있는" 기간(수령~반납)을 계산합니다.
-        // - [NEW] 수령 방법과 상관없이 모두 택배수령처럼 계산 — 수령일 하루 전부터 재고 제외 (안전하게 보수적으로 마감 처리)
-        // - 반납은 반납일까지 재고 제외 (당일반납은 반납일 다음날부터, 택배반납은 실제 도착이 반납일 다음날이라 자연히 맞음)
+        // [CHANGED] 2026-12-12 수령·반납 방법별로 기기를 묶는 기간을 반일(오전/오후) 단위로 계산 — 서버 compute_stock_closure와 같은 규칙
+        // 나가는 시점: 공연장·사무실 수령 = 수령일 오후 / 퀵 = 수령일 오전 / 택배·미기재 = 도착일(시작 전 마지막 배송일, 일·공휴일 제외) 오전
+        // 돌아오는 시점: 당일반납 = 반납일 밤 / 사무실(오전 10시)·공연장 반납 = 반납일 오전 → 그날 수령에 사용 / 택배·미기재 = 도착일(다음 배송일)부터 사용
+        const STOCK_POST_OFF_DAYS = ['2026-1-1','2026-2-16','2026-2-17','2026-2-18','2026-3-1','2026-3-2','2026-5-1','2026-5-5','2026-5-24','2026-5-25','2026-6-3','2026-6-6','2026-8-15','2026-8-17','2026-9-24','2026-9-25','2026-9-26','2026-10-3','2026-10-5','2026-10-9','2026-12-25','2027-1-1','2027-2-6','2027-2-7','2027-2-8','2027-2-9','2027-3-1','2027-5-1','2027-5-5','2027-5-13','2027-6-6','2027-8-15','2027-8-16','2027-9-14','2027-9-15','2027-9-16','2027-10-3','2027-10-4','2027-10-9','2027-10-11','2027-12-25','2027-12-27'];
+        function isStockPostOffDay(d) {
+            return d.getDay() === 0 || STOCK_POST_OFF_DAYS.includes(`${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`);
+        }
         function getOccupiedRange(item) {
             const start = parseDateKeyToDate(item.startDate);
             const end = parseDateKeyToDate(item.endDate);
             if (!start || !end) return null;
-            const occStart = new Date(start);
-            occStart.setDate(occStart.getDate() - 1);
-            // [NEW] 2026-12-05 당일반납은 반납일 저녁에 돌아오므로, 그날 '하루 전 출고'가 필요한 다음 예약에 그대로 쓸 수 있음
-            return { start: occStart, end, sameDayEnd: String(item.returnWay || '').includes('당일') };
+            const dv = String(item.delivery || ''), rw = String(item.returnWay || '');
+            let s, sHalf, e, eHalf;
+            if (dv.includes('공연장') || dv.includes('사무실')) { s = new Date(start); sHalf = 1; }
+            else if (dv.includes('퀵')) { s = new Date(start); sHalf = 0; }
+            else {
+                s = new Date(start); s.setDate(s.getDate() - 1);
+                for (let g = 0; g < 9 && isStockPostOffDay(s); g++) s.setDate(s.getDate() - 1);
+                sHalf = 0;
+            }
+            if (rw.includes('당일')) { e = new Date(end); eHalf = 1; }
+            else if (rw.includes('사무실') || rw.includes('공연장')) { e = new Date(end); eHalf = 0; }
+            else {
+                e = new Date(end); e.setDate(e.getDate() + 1);
+                for (let g = 0; g < 9 && isStockPostOffDay(e); g++) e.setDate(e.getDate() + 1);
+                e.setDate(e.getDate() - 1); eHalf = 1;
+            }
+            if (e < s || (e.getTime() === s.getTime() && eHalf < sHalf)) { e = new Date(s); eHalf = sHalf; }
+            return { start: s, end: e, sHalf, eHalf };
         }
-        // [NEW] 2026-12-05 하루 재고 사용 대수 = 그날 걸친 예약 수 − (그날 당일반납으로 돌아오는 대수와 그날 출고(수령 하루 전)되는 대수 중 작은 값)
-        // 예) 1/14 당일반납 1건 + 1/15 대여 1건(1/14 출고) → 1/14은 1대만 사용 → 1/15 대여 가능
+        // 하루 사용 대수 = 오전·오후 중 더 많이 나가 있는 쪽
+        // 예) 1/15 오전 10시 사무실 반납 기기 → 그날 오후 공연장 수령에 사용 / 1/14 밤 당일반납 기기 → 1/15 공연장 수령에 사용
         function countUsedOn(ranges, d) {
             const t = d.getTime();
-            let used = 0, back = 0, out = 0;
+            let am = 0, pm = 0;
             ranges.forEach(r => {
                 if (t < r.start.getTime() || t > r.end.getTime()) return;
-                used++;
-                if (r.sameDayEnd && t === r.end.getTime() && r.start.getTime() !== t) back++;
-                if (t === r.start.getTime()) out++;
+                const s0 = t === r.start.getTime() ? r.sHalf : 0;
+                const e0 = t === r.end.getTime() ? r.eHalf : 1;
+                if (s0 <= 0 && e0 >= 0) am++;
+                if (s0 <= 1 && e0 >= 1) pm++;
             });
-            return used - Math.min(back, out);
+            return Math.max(am, pm);
         }
         // 재고 계산 대상: 상태가 예약신청/확정/대기인 "원예약"만 (연장·백업·변경·취소·주소변경 신청건은 원예약 날짜에 이미 반영되므로 제외)
         function getInventoryOccupancy() {
