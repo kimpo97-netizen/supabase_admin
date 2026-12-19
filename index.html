@@ -455,7 +455,7 @@
         <div class="hdr-chips no-scrollbar">
             <button onclick="openCalendarModal()" class="hdr-chip chip-indigo">📅 달력검색</button>
             <button onclick="resetAllFilters()" class="hdr-chip chip-slate">🔄 필터초기화</button>
-            <!-- [NEW] 2026-12-19 vivo 버튼: 비보 예약만 보기 -->
+            <!-- [NEW] 2026-12-19 vivo 버튼: 비보 예약만 보기 (다른 필터를 눌러도 유지) -->
             <button id="btn-vivo-filter" onclick="toggleVivoFilter()" aria-pressed="false" class="hdr-chip" style="background:#fff;color:#4338ca;border-color:#c7d2fe">📸 vivo 예약만 보기</button>
         </div>
 
@@ -471,18 +471,15 @@
                 </div>
             </div>
 
-            <!-- 신규 예약 필터 -->
-            <div id="card-new-reservation" class="hidden bg-emerald-50 p-2.5 rounded-2xl shadow-sm border border-emerald-200">
-                <div id="block-svc-newReservation" style="display:none;">
-                    <button onclick="setServiceFilter('newReservation')" class="w-full bg-white hover:bg-emerald-50 border border-emerald-100 p-2.5 rounded-xl flex justify-between items-center transition-colors svc-header" data-svc="newReservation">
-                        <span class="font-bold text-[13px] text-slate-700 svc-title">📝 신청·대기중</span>
+            <!-- [CHANGED] 2026-12-19 중요 알림: 신규 예약 + 부가 서비스(백업·기종 변경) + 취소·환불을 한 카드로 -->
+            <div id="card-new-reservation" class="hidden bg-yellow-50 p-2.5 rounded-2xl shadow-sm border border-yellow-200">
+                <div class="text-[11px] font-black text-yellow-800 px-0.5 mb-1.5">🔔 중요 알림</div>
+                <div id="block-svc-newReservation" style="display:none;" class="mb-2">
+                    <button onclick="setServiceFilter('newReservation')" class="w-full bg-white hover:bg-yellow-50 border border-yellow-100 p-2.5 rounded-xl flex justify-between items-center transition-colors svc-header" data-svc="newReservation">
+                        <span class="font-bold text-[13px] text-slate-700 svc-title">📝 신규 예약 · 신청·대기중</span>
                         <span class="text-xs font-bold text-slate-500 svc-count" id="count-svc-newReservation">0건</span>
                     </button>
                 </div>
-            </div>
-
-            <!-- 추가 서비스 현황 필터 -->
-            <div id="card-service" class="hidden bg-yellow-50 p-2.5 rounded-2xl shadow-sm border border-yellow-200">
                 <div id="service-filters-container" class="space-y-2"></div>
             </div>
 
@@ -1359,7 +1356,7 @@
             const lens = '렌즈 ' + m[1].replace(/\s+/g, ' ').trim();
             return base ? lens + ' / ' + base : lens;
         }
-        function modelWithLens(model, memo) { const t = getLensTag(memo); return t && model ? model + '+' + t : model; }
+        function modelWithLens(model, memo) { const t = getLensTag(memo); if (!t || !model) return model; const s = String(model); const i = s.search(/\s*\+\s*보조배터리/); return i >= 0 ? s.slice(0, i) + '+' + t + s.slice(i) : s + '+' + t; } // [CHANGED] 2026-12-19 보조배터리가 붙어 있으면 렌즈는 모델 바로 뒤 (300U5+ALL+보조배터리)
         // [NEW] 2026-12-05 알림톡 #{모델}: 렌즈가 있으면 300U+200mm / 300U+400mm / 300U+200+400mm
         // [CHANGED] 2026-12-05 알림톡은 약어 대신 상품명 (23U·23U12 → 갤럭시 S23울트라, 300U → 비보 X300 울트라)
         const ALIM_MODEL_NAMES = [['300U', '비보 X300 울트라'], ['17PM', '아이폰 17프로맥스'], ['18PM', '아이폰 18프로맥스'], ['17P', '아이폰 17프로'], ['18P', '아이폰 18프로'], ['23U', '갤럭시 S23울트라'], ['24U', '갤럭시 S24울트라'], ['25U', '갤럭시 S25울트라'], ['26U', '갤럭시 S26울트라']];
@@ -2412,6 +2409,7 @@
 
         let currentServiceFilter = null;
         let serviceFilterAutoOff = false; // [NEW] 신청·대기중 0건이라 시스템이 자동으로 필터를 끈 상태인지 (사용자가 직접 끈 것과 구분)
+        let vivoOnlyFilter = false; // [NEW] 2026-12-19 'vivo 예약만 보기' — 날짜·수령·반납 등 다른 필터를 눌러도 유지 (모든 필터 초기화·버튼 다시 누르면 해제)
         let activeLowStockFilter = null; // [NEW] 재고 부족 임박 항목 클릭 시 { model, start, end } — 그 기간에 재고를 차지하는 예약만 표시
         let currentDispatchFilter = null; // [NEW] '현재예약' 필터: null | 'before'(출고 전) | 'after'(출고 후)
 
@@ -2723,42 +2721,20 @@
         // 17PM을 17P보다 먼저 검사해야 "17PM12" 같은 문자열이 17P로 잘못 분류되지 않습니다.
         const STOCK_MODEL_ORDER = ['23U', '24U', '25U', '26U', '17PM', '17P', '18PM', '18P', '300U'];
         const DEFAULT_STOCK_PER_MODEL = 20;
-        // [NEW] 2026-12-19 비보 렌즈 재고 — 모델처럼 보유 수량·날짜별 대수·수동 조정·자동 마감을 써요 (키 200mm/400mm)
-        //   서버 compute_stock_closure와 같은 규칙: 300U 예약 memo '렌즈 400mm' → 400 / '렌즈 200+400mm' → 둘 다 / 그 외 → 200(기본)
-        //   렌즈 보유 수량을 비워 두면(미설정) 그 렌즈는 마감하지 않아요. 홈페이지는 200mm·400mm가 둘 다 마감인 날 비보도 마감해요.
-        const LENS_STOCK_KEYS = ['200mm', '400mm'];
-        const LENS_STOCK_NAMES = { '200mm': 'vivo 200mm 렌즈', '400mm': 'vivo 400mm 렌즈' };
-        const STOCK_LIST = MODEL_LIST.concat(LENS_STOCK_KEYS);
-        function isLensStockKey(m) { return LENS_STOCK_KEYS.includes(m); }
-        function stockLabel(m) { return isLensStockKey(m) ? `${m} 렌즈` : m; }
-        function getLensStockKeysOf(item) {
-            if (getModelBucket(item.model) !== '300U') return [];
-            const memo = String(item.memo || '');
-            if (memo.includes('렌즈 200+400mm')) return ['200mm', '400mm'];
-            if (memo.includes('렌즈 400mm')) return ['400mm'];
-            return ['200mm'];
-        }
         let inventoryCursorDate = new Date(); // 재고표에서 보여주는 기간의 시작일
 
         function getStockCounts() {
             const saved = (settingsDraft && settingsDraft.stock_counts) || {};
             const counts = {};
-            STOCK_LIST.forEach(m => {
+            MODEL_LIST.forEach(m => {
                 const v = Number(saved[m]);
-                if (isLensStockKey(m)) { // 렌즈는 설정 안 했으면 null(미설정 = 마감 안 함)
-                    const raw = saved[m];
-                    counts[m] = (raw === undefined || raw === null || raw === '' || !Number.isFinite(v)) ? null : v;
-                    return;
-                }
                 counts[m] = Number.isFinite(v) ? v : DEFAULT_STOCK_PER_MODEL;
             });
             return counts;
         }
         function setStockCount(model, value) {
             const current = getStockCounts();
-            if (isLensStockKey(model) && String(value).trim() === '') current[model] = null; // 렌즈 칸을 비우면 미설정
-            else current[model] = Math.max(0, parseInt(value, 10) || 0);
-            Object.keys(current).forEach(k => { if (current[k] === null) delete current[k]; }); // 미설정 렌즈는 키를 빼서 저장 (서버도 키 없음 = 마감 안 함)
+            current[model] = Math.max(0, parseInt(value, 10) || 0);
             setDraft('stock_counts', current);
             // [FIX] 보유 대수를 늘려도(재고 입고) 저장 버튼을 누르기 전까지 자동 마감이 안 풀리던 문제 —
             // 여기서 바로 재계산해서 동기화 (재고 부족 임박/설정 화면 미리보기와 동일하게 즉시 반영)
@@ -2897,7 +2873,7 @@
             const countedStatuses = ['예약신청', '확정', '대기'];
             const requestCategories = ['연장신청', '백업신청', '변경신청', '취소신청', '주소변경신청'];
             const byModel = {};
-            STOCK_LIST.forEach(m => byModel[m] = []);
+            MODEL_LIST.forEach(m => byModel[m] = []);
             allData.forEach(item => {
                 if (!countedStatuses.includes(String(item.status || ''))) return;
                 if (requestCategories.includes(String(item.category || ''))) return;
@@ -2906,7 +2882,6 @@
                 const range = getOccupiedRange(item);
                 if (!range) return;
                 byModel[bucket].push(range);
-                getLensStockKeysOf(item).forEach(k => byModel[k].push(range)); // [NEW] 2026-12-19 비보 렌즈
             });
             return byModel;
         }
@@ -2922,10 +2897,10 @@
             const wrap = document.getElementById('stock-count-inputs');
             if (!wrap) return;
             const stock = getStockCounts();
-            wrap.innerHTML = STOCK_LIST.map(m => `
+            wrap.innerHTML = MODEL_LIST.map(m => `
                 <div class="flex flex-col gap-1">
-                    <label class="text-[11px] font-bold ${isLensStockKey(m) ? 'text-sky-500' : 'text-slate-400'} text-center whitespace-nowrap">${stockLabel(m)}</label>
-                    <input type="number" min="0" value="${stock[m] === null ? '' : stock[m]}" placeholder="${stock[m] === null ? '미설정' : ''}" onchange="setStockCount('${m}', this.value)" class="h-10 rounded-lg border border-slate-200 text-center font-bold text-slate-800 text-sm outline-none focus:border-indigo-400 placeholder:text-slate-300 placeholder:text-[12px]">
+                    <label class="text-[11px] font-bold text-slate-400 text-center">${m}</label>
+                    <input type="number" min="0" value="${stock[m]}" onchange="setStockCount('${m}', this.value)" class="h-10 rounded-lg border border-slate-200 text-center font-bold text-slate-800 text-sm outline-none focus:border-indigo-400">
                 </div>
             `).join('');
             renderStockAdjustReset();
@@ -2949,7 +2924,7 @@
             // 같은 모델·같은 대수가 이어진 날짜는 한 줄로 묶어서 보여줘요
             const all = (settingsDraft && settingsDraft.stock_date_counts) || {};
             const groups = [];
-            STOCK_LIST.concat(Object.keys(all).filter(m => !STOCK_LIST.includes(m))).forEach(m => { // [CHANGED] 2026-12-19 비보 렌즈 포함
+            MODEL_LIST.concat(Object.keys(all).filter(m => !MODEL_LIST.includes(m))).forEach(m => {
                 const keys = Object.keys(all[m] || {}).map(k => ({ k, d: sdcKeyToDate(k), v: Number(all[m][k]) })).filter(x => x.d).sort((a, b) => a.d - b.d);
                 keys.forEach(x => {
                     const g = groups.length && groups[groups.length - 1];
@@ -2957,7 +2932,7 @@
                     else groups.push({ m, v: x.v, start: x.d, end: x.d, keys: [x.k] });
                 });
             });
-            return groups.sort((a, b) => a.start - b.start || STOCK_LIST.indexOf(a.m) - STOCK_LIST.indexOf(b.m));
+            return groups.sort((a, b) => a.start - b.start || MODEL_LIST.indexOf(a.m) - MODEL_LIST.indexOf(b.m));
         }
         function renderStockDateCounts() {
             const box = document.getElementById('stock-date-counts');
@@ -2970,14 +2945,14 @@
             const base = getStockCounts();
             const today = new Date(); today.setHours(0, 0, 0, 0);
             const groups = getDateCountGroups();
-            const inputs = STOCK_LIST.map(m => {
+            const inputs = MODEL_LIST.map(m => {
                 const vals = keys.map(k => getDateStockCounts(m)[k]);
                 const same = vals.every(v => v === vals[0]);
                 const val = vals.length && vals[0] !== undefined && same ? vals[0] : '';
                 const mixed = !same;
                 return `<div class="flex flex-col gap-1">
-                    <label class="text-[11px] font-bold ${isLensStockKey(m) ? 'text-sky-500' : 'text-slate-400'} text-center whitespace-nowrap">${stockLabel(m)}</label>
-                    <input type="number" min="0" data-sdc="${m}" value="${val}" placeholder="${mixed ? '섞임' : (base[m] === null ? '미설정' : base[m])}" class="h-10 rounded-lg border ${val !== '' ? 'border-indigo-300 bg-indigo-50/50 text-indigo-700' : 'border-slate-200 text-slate-800'} text-center font-bold text-sm outline-none focus:border-indigo-400 placeholder:text-slate-300">
+                    <label class="text-[11px] font-bold text-slate-400 text-center">${m}</label>
+                    <input type="number" min="0" data-sdc="${m}" value="${val}" placeholder="${mixed ? '섞임' : base[m]}" class="h-10 rounded-lg border ${val !== '' ? 'border-indigo-300 bg-indigo-50/50 text-indigo-700' : 'border-slate-200 text-slate-800'} text-center font-bold text-sm outline-none focus:border-indigo-400 placeholder:text-slate-300">
                 </div>`;
             }).join('');
             const list = groups.length ? groups.map((g, i) => {
@@ -3181,7 +3156,7 @@
             const todayKey = new Date(); todayKey.setHours(0, 0, 0, 0);
 
             const theadHtml = `<th class="text-left px-2.5 py-1.5 sticky left-0 bg-slate-50 z-10">날짜</th>` +
-                STOCK_LIST.map(m => `<th class="px-2.5 py-1.5 text-center whitespace-nowrap ${isLensStockKey(m) ? 'text-sky-500' : ''}">${stockLabel(m)}</th>`).join('');
+                MODEL_LIST.map(m => `<th class="px-2.5 py-1.5 text-center whitespace-nowrap">${m}</th>`).join('');
 
             const rowsHtml = days.map(d => {
                 const wd = weekdayLabels[d.getDay()];
@@ -3190,12 +3165,11 @@
                 const isToday = d.getTime() === todayKey.getTime();
                 const rowBg = isToday ? 'bg-indigo-50/60' : 'bg-white';
 
-                const cells = STOCK_LIST.map(m => {
+                const cells = MODEL_LIST.map(m => {
                     const dayKey = settingsDateKey(d.getFullYear(), d.getMonth() + 1, d.getDate());
                     const total = getDayStockTotal(m, dayKey); // [CHANGED] 2026-12-12 날짜별 보유 대수
                     const isDateCount = getDateStockCounts(m)[dayKey] !== undefined;
                     const used = countUsedOn(occupancy[m], d);
-                    if (total === null) return `<td class="px-2.5 py-1.5 text-center font-tnum text-slate-400" title="보유 수량 미설정">${used}<span class="text-slate-300 font-normal">대 사용</span></td>`; // [NEW] 2026-12-19 렌즈 미설정
                     const avail = total + (getManualAdjustments(m)[dayKey] || 0) - used;
                     let cls = 'text-emerald-700';
                     if (avail <= 0) cls = 'text-rose-600 font-black';
@@ -3283,9 +3257,8 @@
             const occupancy = getInventoryOccupancy();
 
             const alerts = [];
-            STOCK_LIST.forEach(model => {
+            MODEL_LIST.forEach(model => {
                 const total = stock[model];
-                if (total === null) return; // [NEW] 2026-12-19 렌즈 보유 수량 미설정
                 const threshold = total <= LOW_STOCK_TIGHT_STOCK_MAX ? LOW_STOCK_THRESHOLD_TIGHT : LOW_STOCK_THRESHOLD;
                 const ranges = occupancy[model];
                 const adjust = getStockAdjustments(model);
@@ -3321,13 +3294,12 @@
         function computeStockClosureDates() {
             const stock = getStockCounts();
             const occupancy = getInventoryOccupancy();
-            const modelNameMap = { ...LENS_STOCK_NAMES }; // [NEW] 2026-12-19 렌즈도 마감 계산 (홈페이지 키 'vivo 200mm 렌즈' 등)
+            const modelNameMap = {};
             MODEL_LIST.forEach((m, i) => { modelNameMap[m] = SETTINGS_MODELS[i]; });
 
             const result = {};
-            STOCK_LIST.forEach(model => {
+            MODEL_LIST.forEach(model => {
                 const total = stock[model];
-                if (total === null) { result[modelNameMap[model]] = []; return; } // 렌즈 미설정 = 마감 안 함 (서버와 같음)
                 const ranges = occupancy[model];
                 const adjust = getStockAdjustments(model);
                 const merged = findCriticalRanges(ranges, total, 0, STOCK_CLOSURE_LOOKAHEAD_DAYS, adjust); // 완전 품절(0대 이하)만 마감 처리
@@ -3406,7 +3378,7 @@
                 return `<div class="w-full flex items-center gap-2 bg-white border ${ringCls} rounded-xl px-3 py-2.5 shadow-sm">
                     <button type="button" onclick="filterByLowStock('${a.model}', '${startKey}', '${endKey}')" class="flex items-center gap-2 min-w-0 flex-1 text-left active:opacity-70 transition-opacity">
                         <span class="text-[11px] font-black text-slate-500 font-tnum shrink-0">${dateLabel}</span>
-                        <span class="text-[13px] font-black text-slate-800 shrink-0">${stockLabel(a.model)}</span>
+                        <span class="text-[13px] font-black text-slate-800 shrink-0">${a.model}</span>
                     </button>
                     <button type="button" onclick="openStockAdjustPopup('${a.model}', '${startKey}', '${endKey}', ${a.remaining})" class="text-[11px] font-black px-2 py-1 rounded-lg shrink-0 whitespace-nowrap active:opacity-80 transition-opacity" style="background-color:${badgeColor}; color:${badgeTextColor}">${badgeText} ✏️</button>
                 </div>`;
@@ -3711,7 +3683,7 @@
             const availableOnsite = settingsDraft.available_onsite_dates || [];
             const venueAvailableDates = settingsDraft.venue_available_dates || {};
             return {
-                model: SETTINGS_MODELS.concat(Object.values(LENS_STOCK_NAMES)).some(m => (blockedSchedule[m] || []).includes(dateKey) || (stockBlockedSchedule[m] || []).includes(dateKey)),
+                model: SETTINGS_MODELS.some(m => (blockedSchedule[m] || []).includes(dateKey) || (stockBlockedSchedule[m] || []).includes(dateKey)),
                 delivery: SETTINGS_DELIVERY_METHODS.some(m => (blockedDelivery[m.key] || []).includes(dateKey)),
                 onsite: availableOnsite.includes(dateKey),
                 venue: ((venueAvailableDates[dateKey] || {}).venues || []).length > 0
@@ -3874,8 +3846,8 @@
                 note = '📦 표시는 재고 부족(품절)으로 자동 마감된 모델이에요. 직접 끄고 켤 수도 있지만, 재고가 남아있는 한 다음 계산 때 다시 자동으로 켜져요.';
                 const blocked = settingsDraft.blocked_schedule || {};
                 const stockBlocked = settingsDraft.stock_blocked_schedule || {}; // [NEW] 재고 품절 자동 마감
-                items = SETTINGS_MODELS.map((m, mi) => [m, MODEL_LIST[mi]]).concat(LENS_STOCK_KEYS.map(k => [LENS_STOCK_NAMES[k], k])).map(([m, sk]) => ({ // [CHANGED] 2026-12-19 비보 렌즈 200mm·400mm도 날짜별 마감
-                    stockModel: sk, // [NEW] 2026-12-12 품절(자동) → 이 날짜만 수량 추가
+                items = SETTINGS_MODELS.map((m, mi) => ({
+                    stockModel: MODEL_LIST[mi], // [NEW] 2026-12-12 품절(자동) → 이 날짜만 수량 추가
                     label: m, on: keys.length > 0 && keys.every(k => (blocked[m] || []).includes(k)),
                     toggle: `toggleSettingModel('${encodeURIComponent(m)}')`,
                     autoNote: (keys.length > 0 && keys.every(k => (stockBlocked[m] || []).includes(k))) ? '📦 재고 품절로 자동 마감됨' : ''
@@ -4187,6 +4159,7 @@
 
 
         function resetAllFilters() {
+            vivoOnlyFilter = false; // [NEW] 2026-12-19
             activeLowStockFilter = null;
             currentDispatchFilter = null;
             serviceFilterAutoOff = false;
@@ -4908,6 +4881,7 @@
 
             const filtered = allData.filter(item => {
                 const model = String(item.model || '').toUpperCase();
+                if (vivoOnlyFilter && !isVivoReservation(item)) return false; // [NEW] 2026-12-19 vivo만 — 집계(날짜·수령 건수)도 vivo 기준
                 const delivery = String(item.delivery || '');
                 const returnWay = String(item.returnWay || ''); 
                 const status = String(item.status || '');
@@ -4967,7 +4941,7 @@
 
                 // [NEW] 재고 부족 임박 항목 클릭: 그 기간에 해당 모델 재고를 차지하고 있는 예약만 표시
                 if (activeLowStockFilter) {
-                    if (isLensStockKey(activeLowStockFilter.model) ? !getLensStockKeysOf(item).includes(activeLowStockFilter.model) : getModelBucket(item.model) !== activeLowStockFilter.model) return false; // [CHANGED] 2026-12-19 렌즈는 그 렌즈를 쓰는 300U 예약
+                    if (getModelBucket(item.model) !== activeLowStockFilter.model) return false;
                     if (!['예약신청', '확정', '대기'].includes(status)) return false;
                     if (isRequestRow) return false;
                     const range = getOccupiedRange(item);
@@ -5263,7 +5237,7 @@
                 // [NEW] 필터(신청·대기중 예약)가 1건 이상 있을 때만 카드 전체를 보여줌 (평상시엔 숨김)
                 const count = counts.service.newReservation;
                 const card = document.getElementById('card-new-reservation');
-                if (card) card.classList.toggle('hidden', count === 0);
+                if (card) card.classList.toggle('hidden', count === 0 && totalService === 0); // [CHANGED] 2026-12-19 중요 알림(신규+부가서비스+취소·환불) 하나라도 있으면 표시
                 const block = document.getElementById('block-svc-newReservation');
                 if (block) block.style.display = count > 0 ? 'block' : 'none';
                 const elCount = document.getElementById('count-svc-newReservation');
@@ -5503,16 +5477,23 @@
         function toggleBackupFilter() { setModelFilter('백업'); }
         function toggleExtensionFilter() { setModelFilter('연장'); }
         
-        // [NEW] 2026-12-19 대시보드 vivo 버튼 — 다른 필터를 모두 풀고 비보(300U) 예약만 보기, 다시 누르면 해제
+        // [NEW] 2026-12-19 대시보드 vivo 버튼
+        //   켤 때: 다른 필터를 모두 풀고 vivo 전체 예약부터 → 그 뒤 날짜·수령·상태 등 필터를 누르면 vivo 안에서만 걸러짐
+        //   끌 때: 지금 걸린 다른 필터는 그대로 두고 vivo 조건만 해제
+        function isVivoReservation(item) {
+            const m = String(item.model || '');
+            return m.toUpperCase().includes('300U') || /vivo|비보/i.test(m);
+        }
         function toggleVivoFilter() {
-            const wasOn = currentModelFilter === '300U';
+            if (vivoOnlyFilter) { vivoOnlyFilter = false; filterData(false); return; }
             resetAllFilters();
-            if (!wasOn) setModelFilter('300U');
+            vivoOnlyFilter = true;
+            filterData(false);
         }
         function updateVivoFilterBtn() {
             const btn = document.getElementById('btn-vivo-filter');
             if (!btn) return;
-            const on = currentModelFilter === '300U';
+            const on = vivoOnlyFilter;
             btn.setAttribute('aria-pressed', on ? 'true' : 'false');
             btn.textContent = on ? '📸 vivo 예약만 보는 중 ✕' : '📸 vivo 예약만 보기';
             btn.style.background = on ? '#4f46e5' : '#ffffff';
@@ -5962,7 +5943,7 @@
                 if (item) {
                     const clean = (str) => (str || '').toString().replace(/\r?\n|\r/g, ' ').replace(/\s+/g, ' ').trim();
                     
-                    const model = clean(item.model);
+                    const model = clean(modelWithLens(item.model, item.memo)); // [CHANGED] 2026-12-19 비보 렌즈 포함 (300U+200 / +400 / +ALL)
                     const name = clean(item.name);
                     const zipCode = clean(item.zipCode);
                     const address = clean(item.address);
@@ -6020,7 +6001,7 @@
                         <input type="checkbox" class="checkbox-custom shrink-0 today-post-row-checkbox" data-row="${item.row}" onclick="toggleTodayPostRow(event, '${item.row}')">
                         <div class="flex flex-col min-w-0 flex-1">
                             <span class="text-[13px] font-black text-slate-800 truncate">${item.name} <span class="text-slate-400 font-bold text-[11px]">(${item.phone||'-'})</span></span>
-                            <span class="text-[11px] text-blue-600 font-bold mt-0.5">${(item.model||'').replace(/\+?\s*보조배터리/g,'').trim()} · 송장 ${item.trackingNumber||'미입력'}</span>
+                            <span class="text-[11px] text-blue-600 font-bold mt-0.5">${modelWithLens((item.model||'').replace(/\+?\s*보조배터리/g,'').trim(), item.memo)} · 송장 ${item.trackingNumber||'미입력'}</span>
                         </div>
                         <span class="text-[11px] font-bold text-orange-600 bg-orange-50 border border-orange-200 px-2 py-1 rounded-lg shrink-0">${t}</span>
                     </div>`;
@@ -8772,7 +8753,7 @@
                         모델별 보유 대수를 입력해두면, 예약 현황(신청·확정·대기 상태만 반영)을 바탕으로 날짜별 대여 가능 대수를 계산해서 보여줘요.<br>
                         <span class="text-slate-400">수령 방법과 상관없이 택배수령처럼 계산해서 수령일 하루 전부터, 반납은 반납일까지 재고에서 제외해요.</span>
                     </p>
-                    <div class="text-[11px] font-bold text-slate-400 mb-1.5">모델별 보유 대수 <span class="font-normal text-slate-300">· 비보 렌즈는 비워 두면 마감 안 함</span></div>
+                    <div class="text-[11px] font-bold text-slate-400 mb-1.5">모델별 보유 대수</div>
                     <!-- [NEW] 2026-12-12 날짜별 수동 조정 리셋 -->
                     <div id="stock-adjust-reset-row" class="hidden"></div>
                     <div id="stock-date-counts" class="hidden"></div>
