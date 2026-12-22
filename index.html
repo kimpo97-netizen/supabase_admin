@@ -9347,7 +9347,7 @@
     <script>
         // 손님이 홈페이지 ?page=pickup-time 에서 고른 희망 수령 시간(reservations."pickupTimePref")을 공연별로 모아 보여준다
         const PT_SURVEY_URL = 'https://serincam.com/?page=pickup-time';
-        const PT_OPTIONS = ['11:00', '11:30', '12:00', '12:30', '13:00', '13:30', '14:00', '14:30', '15:00', '15:30', '16:00', '16:30', '17:00', '17:30', '18:00', '시간 상관없어요'];
+        const PT_OPTIONS = ['11:00', '11:30', '12:00', '12:30', '13:00', '13:30', '14:00', '14:30', '15:00', '15:30', '16:00', '16:30', '17:00', '17:30', '18:00', '18:30', '19:00', '시간 상관없어요'];
         function ptTodayStr() {
             const d = new Date(Date.now() + 9 * 3600 * 1000);
             return d.toISOString().slice(0, 10);
