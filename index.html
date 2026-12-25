@@ -9821,6 +9821,7 @@
                     const sentRows = list.filter(r => okPhones.has(String(r.phone).replace(/[^0-9]/g, '')));
                     sentRows.forEach(r => { r.venueGuideSentAt = nowIso; });
                     if (sentRows.length) ptSaveVenueGuideLast(g.key, { place, time, note, sentAt: nowIso });
+                    const offerVenue = placeMode === 'pick' && pickedVenue() ? pickedVenue().name : '';
                     await Promise.all(sentRows.map(r => sb.from('reservations').update({ venueGuideSentAt: nowIso }).eq('id', Number(r.row || r.id)))).catch(err => console.error('venueGuideSentAt 저장 실패', err));
                     wrap.remove();
                     if (g.onSent) g.onSent();
@@ -9830,6 +9831,7 @@
                     } else {
                         showToast(`${phones.length}명에게 공연장 수령 안내를 보냈어요`);
                     }
+                    if (sentRows.length) ptOfferPickupNotice(sentRows, place, time, offerVenue).catch(err => console.error('홈페이지 공지 확인 창 오류', err)); // [NEW] 2026-12-25
                 } catch (err) {
                     console.error('공연장 수령 안내 발송 실패', err);
                     btn.disabled = false; refresh();
@@ -9862,6 +9864,73 @@
             return map;
         }
         const ptMd = d => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+        // [NEW] 2026-12-25 공연장 안내를 보낸 뒤, 보낸 날짜·공연장과 맞는 패키지(다가오는 공연)를 찾아 홈페이지에도 공지할지 묻는다
+        //  맞는 공연이 없거나 이미 같은 내용으로 공지 중이면 묻지 않는다
+        const ptRo = t => { // '오후 3시'로 / '오후 3:30'으로
+            const s = String(t).trim(), c = s.slice(-1);
+            if (/[가-힣]/.test(c)) { const k = (c.charCodeAt(0) - 0xAC00) % 28; return k && k !== 8 ? '으로' : '로'; }
+            return /:00$/.test(s) ? '로' : /[036]/.test(c) ? '으로' : '로';
+        };
+        async function ptOfferPickupNotice(rows, place, time, fallbackVenue) {
+            let loaded;
+            try { loaded = await ptLoadPickupNotices(); }
+            catch (e) { console.error('홈페이지 공지 확인 실패', e); return showToast('홈페이지 공지는 확인하지 못했어요. [공연장 수령 시간 공지]에서 올려주세요'); }
+            const today = ptTodayStr(), items = new Map();
+            rows.forEach(r => {
+                const d = ptNormDate(r.startDate), v0 = ptVenueOf(r), venue = v0 === '공연장 확인 필요' ? fallbackVenue : v0;
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d < today || !venue || items.has(d + '|' + venue)) return;
+                const fit = loaded.concerts.filter(c => {
+                    if (!c || !c.artist || !c.date || c.venue !== venue) return false;
+                    const s = ptNormDate(c.date), e = c.endDate ? ptNormDate(c.endDate) : s;
+                    return d >= s && d <= (e < s ? s : e);
+                });
+                const now = loaded.notices[d + '|' + venue];
+                if (!fit.length || (now && now.time === time && now.place === place && fit.some(c => c.artist === now.artist))) return;
+                items.set(d + '|' + venue, { d, venue, now, artists: [...new Set(fit.map(c => c.artist))] });
+            });
+            const list = [...items.values()].sort((a, b) => a.d.localeCompare(b.d));
+            if (!list.length) return;
+            document.getElementById('pt-offer-popup')?.remove();
+            const wd = d => '일월화수목금토'[new Date(d + 'T00:00:00').getDay()];
+            const wrap = document.createElement('div');
+            wrap.id = 'pt-offer-popup';
+            wrap.style.cssText = 'position:fixed;inset:0;z-index:10001;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:16px';
+            const one = list.length === 1 && list[0].artists.length === 1;
+            wrap.innerHTML = `
+                <div role="dialog" aria-modal="true" style="background:#fff;border-radius:16px;width:100%;max-width:360px;max-height:90vh;overflow-y:auto;padding:22px 20px 20px;box-shadow:0 20px 50px rgba(0,0,0,.2)">
+                    <div style="font-size:12px;font-weight:700;color:#059669">✅ 공연장 안내를 보냈어요</div>
+                    <div style="font-size:17px;font-weight:800;color:#0F172A;line-height:1.45;margin-top:6px;word-break:keep-all">${one ? `${escapeHtml(list[0].artists[0])} <span style="color:#0891B2">${escapeHtml(time)}</span>${ptRo(time)}<br>홈페이지에도 공지할까요?` : `<span style="color:#0891B2">${escapeHtml(time)}</span>${ptRo(time)}<br>홈페이지에도 공지할까요?`}</div>
+                    <div style="margin-top:14px;display:flex;flex-direction:column;gap:8px">${list.map((x, i) => `
+                        <div style="background:#F0FDFF;border:1px solid #A5F3FC;border-radius:10px;padding:10px 12px;font-size:12.5px;color:#475569;line-height:1.55">
+                            ${x.artists.length > 1 ? `<select data-o="${i}" aria-label="공연 선택" style="width:100%;box-sizing:border-box;border:1px solid #CBD5E1;border-radius:8px;padding:8px;font-size:16px;background:#fff;color:#0F172A;margin-bottom:4px"><option value="">공연을 선택해주세요</option>${x.artists.map(a => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join('')}</select>` : `<b style="display:block;font-size:13.5px;color:#0F172A">${escapeHtml(x.artists[0])}</b>`}
+                            ${ptMd(x.d)}(${wd(x.d)}) · ${escapeHtml(x.venue)}<br>${escapeHtml(place)}
+                            ${x.now ? `<div style="color:#C2410C;font-weight:700;margin-top:2px">지금은 '${escapeHtml(x.now.artist)} · ${escapeHtml(x.now.time)}'${ptRo(x.now.time)} 공지 중 → 새 내용으로 바뀌어요</div>` : ''}
+                        </div>`).join('')}</div>
+                    <div style="display:flex;gap:8px;margin-top:16px">
+                        <button type="button" data-no style="flex:0 0 36%;border:1px solid #CBD5E1;background:#fff;color:#475569;font-weight:700;font-size:14px;border-radius:10px;padding:12px 0">안 할게요</button>
+                        <button type="button" data-yes style="flex:1;background:#0891B2;color:#fff;font-weight:800;font-size:14px;border-radius:10px;padding:12px 0">홈페이지에 공지하기</button>
+                    </div>
+                </div>`;
+            wrap.addEventListener('click', async e => {
+                if (e.target.closest('[data-no]')) return wrap.remove(); // 바깥을 눌러 실수로 닫히지 않게 버튼으로만 닫음
+                const btn = e.target.closest('[data-yes]');
+                if (!btn || btn.disabled) return;
+                const picked = list.map((x, i) => ({ ...x, artist: x.artists.length > 1 ? wrap.querySelector(`[data-o="${i}"]`).value : x.artists[0] }));
+                if (picked.some(x => !x.artist)) return showToast('공연을 선택해주세요');
+                btn.disabled = true; btn.textContent = '올리는 중...';
+                try {
+                    const nowIso = new Date().toISOString();
+                    await ptUpdatePickupNotices(m => picked.forEach(x => { m[x.d + '|' + x.venue] = { date: x.d, venue: x.venue, artist: x.artist, place, time, sentAt: nowIso }; }));
+                    wrap.remove();
+                    showToast('홈페이지에 수령 시간을 공지했어요');
+                } catch (err) {
+                    console.error('수령 시간 공지 저장 실패', err);
+                    btn.disabled = false; btn.textContent = '홈페이지에 공지하기';
+                    alert('공지를 올리지 못했어요. (알림톡은 정상적으로 보냈어요)\n' + (err && err.message ? err.message : err));
+                }
+            });
+            document.body.appendChild(wrap);
+        }
         async function openPickupNoticeForm() {
             document.getElementById('pt-notice-popup')?.remove();
             let loaded;
