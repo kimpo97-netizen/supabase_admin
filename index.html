@@ -690,6 +690,7 @@
                         <button onclick="bulkSendAlimtalk('notice_room')" class="text-[13px] font-bold px-4 py-2 rounded-lg transition-colors border flex items-center gap-1.5 shadow-sm hover:opacity-90" style="background:#FEFCE8;color:#854D0E;border-color:#FDE68A">📢 공지방</button>
                         <button onclick="bulkSendAlimtalk('pickup_time_request')" class="text-[13px] font-bold px-4 py-2 rounded-lg transition-colors border flex items-center gap-1.5 shadow-sm hover:opacity-90" style="background:#F0F9FF;color:#0369A1;border-color:#BAE6FD">🕒 수령시간조사</button>
                         <button onclick="bulkSendAlimtalk('delivery_to_venue')" class="text-[13px] font-bold px-4 py-2 rounded-lg transition-colors border flex items-center gap-1.5 shadow-sm hover:opacity-90" style="background:#FFF7ED;color:#C2410C;border-color:#FED7AA">수령) 택배 → 공연장</button>
+                        <button onclick="openPickupNoticeForm()" class="text-[13px] font-bold px-4 py-2 rounded-lg transition-colors border flex items-center gap-1.5 shadow-sm hover:opacity-90" style="background:#ECFEFF;color:#0E7490;border-color:#A5F3FC" title="패키지를 골라 홈페이지에 수령 시간을 공지">공연장 수령 시간 공지</button>
                     </div>
 
                     <div class="flex flex-wrap items-center justify-start gap-2 w-full mt-1">
@@ -9838,6 +9839,162 @@
             document.body.appendChild(wrap);
             if (last && lastIdx < 0 && last.place) { f('place').value = last.place; setPlaceMode('manual'); }
             else f('venue').focus();
+        }
+        // [NEW] 2026-12-25 홈페이지 수령 시간 공지 — admin_settings.pickup_time_notices = { '날짜|공연장': { date, venue, artist, place, time, sentAt } }
+        //  [공연장 수령 시간 공지] 버튼에서 패키지(다가오는 공연)를 골라 올리면 홈페이지 공연 안내·공연장 픽업존에 표시된다. 알림톡 발송과는 별개. 고객 정보는 넣지 않는다(누구나 읽을 수 있는 설정값)
+        async function ptLoadPickupNotices() {
+            const { data, error } = await sb.from('admin_settings').select('key,value').in('key', ['pickup_time_notices', 'upcoming_concerts']);
+            if (error) throw error;
+            const get = k => ((data || []).find(x => x.key === k) || {}).value;
+            const v = get('pickup_time_notices');
+            return { notices: v && typeof v === 'object' && !Array.isArray(v) ? v : {}, concerts: Array.isArray(get('upcoming_concerts')) ? get('upcoming_concerts') : [] };
+        }
+        // 최신 공지를 다시 읽고 바꿀 것만 고쳐 저장 (PC·모바일에서 번갈아 보내도 서로 지우지 않게)
+        async function ptUpdatePickupNotices(change) {
+            const { notices } = await ptLoadPickupNotices();
+            const map = { ...notices }, today = ptTodayStr();
+            Object.keys(map).forEach(k => { if (k.split('|')[0] < today) delete map[k]; }); // 지난 일정은 정리
+            change(map);
+            const { error } = await sb.from('admin_settings').upsert({ key: 'pickup_time_notices', value: map, updated_at: new Date().toISOString() }, { onConflict: 'key' });
+            if (error) throw error;
+            adminSettings.pickup_time_notices = map;
+            if (typeof settingsDraft !== 'undefined' && settingsDraft) settingsDraft.pickup_time_notices = map;
+            return map;
+        }
+        const ptMd = d => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+        async function openPickupNoticeForm() {
+            document.getElementById('pt-notice-popup')?.remove();
+            let loaded;
+            try { [loaded] = await Promise.all([ptLoadPickupNotices(), ptLoadVenueGuideLast()]); }
+            catch (e) { console.error('수령 시간 공지 불러오기 실패', e); return alert('공지를 불러오지 못했어요. 잠시 후 다시 열어주세요.\n' + (e && e.message ? e.message : e)); }
+            let map = loaded.notices, dates = [];
+            const today = ptTodayStr();
+            const wd = d => '일월화수목금토'[new Date(d + 'T00:00:00').getDay()];
+            // 홈페이지 패키지 = 설정의 '다가오는 공연' 중 끝나지 않은 공연
+            const pkgs = loaded.concerts.filter(c => c && c.artist && c.date).map(c => {
+                const s = ptNormDate(c.date), e0 = c.endDate ? ptNormDate(c.endDate) : s, days = [];
+                const e = e0 < s ? s : e0;
+                for (let t = Date.parse(s + 'T00:00:00Z'); t <= Date.parse(e + 'T00:00:00Z') && days.length < 60; t += 86400000) days.push(new Date(t).toISOString().slice(0, 10));
+                return { artist: c.artist, venue: c.venue || '', s, e, days: days.filter(d => d >= today) };
+            }).filter(c => c.days.length).sort((a, b) => a.s.localeCompare(b.s));
+            const venues = ptVenueChoices(), flat = Object.values(venues).flat();
+            const inp = 'width:100%;box-sizing:border-box;border:1px solid #CBD5E1;border-radius:8px;padding:9px 10px;font-size:16px;color:#0F172A;outline:none;background:#fff';
+            const lab = 'display:block;font-size:12px;font-weight:700;color:#475569;margin:14px 0 5px';
+            const wrap = document.createElement('div');
+            wrap.id = 'pt-notice-popup';
+            wrap.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:16px';
+            wrap.innerHTML = `
+                <div style="background:#fff;border-radius:16px;width:100%;max-width:400px;max-height:90vh;overflow-y:auto;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,.2)">
+                    <div style="display:flex;align-items:center;justify-content:space-between">
+                        <b style="font-size:16px;color:#0F172A">📢 공연장 수령 시간 공지</b>
+                        <button type="button" data-close aria-label="닫기" style="font-size:22px;line-height:1;color:#94A3B8;padding:2px 6px">×</button>
+                    </div>
+                    <div style="font-size:12px;color:#64748B;margin-top:4px;line-height:1.5">홈페이지에서 수령시간을 표시할 패키지를 선택하세요<br>홈페이지에만 표시되고 알림톡은 보내지 않아요</div>
+                    <label style="${lab}">패키지 *</label>
+                    <select data-n="pkg" style="${inp}"><option value="">${pkgs.length ? '패키지를 선택해주세요' : '등록된 패키지가 없어요'}</option>${pkgs.map((c, i) => `<option value="${i}">${escapeHtml(`${c.artist} · ${ptMd(c.s)}${c.e !== c.s ? '~' + ptMd(c.e) : ''}${c.venue ? ' · ' + c.venue : ''}`)}</option>`).join('')}</select>
+                    ${pkgs.length ? '' : '<div style="font-size:11.5px;color:#94A3B8;margin-top:4px">설정 &gt; 다가오는 공연에 공연을 먼저 등록해주세요</div>'}
+                    <div data-form style="display:none">
+                        <label style="${lab}">수령 날짜 * <span style="font-weight:500;color:#94A3B8">시간이 같은 날은 함께 골라도 돼요</span></label>
+                        <div data-days style="display:flex;flex-wrap:wrap;gap:6px"></div>
+                        <label style="${lab}">수령 장소 *</label>
+                        <select data-n="venue" style="${inp}"></select>
+                        <input data-n="place" maxlength="80" placeholder="예) 올림픽공원역 3번출구" style="${inp};margin-top:6px;display:none">
+                        <label style="${lab}">수령 시간 *</label>
+                        <input data-n="time" maxlength="40" placeholder="예) 오후 3:00~4:00" style="${inp}">
+                        <div data-hint style="font-size:11.5px;color:#0E7490;margin-top:4px"></div>
+                        <button type="button" data-save style="width:100%;margin-top:16px;background:#0891B2;color:#fff;font-weight:800;font-size:15px;border-radius:10px;padding:12px">홈페이지에 공지하기</button>
+                    </div>
+                    <div data-list style="margin-top:18px;border-top:1px solid #E2E8F0;padding-top:14px"></div>
+                </div>`;
+            const n = k => wrap.querySelector(`[data-n="${k}"]`);
+            const pkg = () => n('pkg').value === '' ? null : pkgs[Number(n('pkg').value)];
+            const keyOf = (c, d) => d + '|' + (c.venue || c.artist);
+            const placeNow = () => n('venue').value === 'manual' ? n('place').value.trim() : flat[Number(n('venue').value)] && n('venue').value !== '' ? ptVenuePlaceText(flat[Number(n('venue').value)]) : '';
+            const renderDays = () => {
+                const c = pkg();
+                wrap.querySelector('[data-days]').innerHTML = c.days.map(d => {
+                    const on = dates.includes(d), has = map[keyOf(c, d)];
+                    return `<button type="button" data-day="${d}" aria-pressed="${on}" style="font-size:13px;font-weight:700;border-radius:8px;padding:8px 11px;border:1px solid ${on ? '#0891B2' : '#CBD5E1'};background:${on ? '#0891B2' : '#fff'};color:${on ? '#fff' : '#334155'}">${ptMd(d)}(${wd(d)})${has ? ' ✓' : ''}</button>`;
+                }).join('');
+            };
+            const setPlace = text => {
+                const c = pkg();
+                const mine = flat.map((v, i) => ({ v, i }));
+                const hit = mine.find(x => x.v.name === c.venue && (!text || ptVenuePlaceText(x.v) === text)) || (text ? mine.find(x => ptVenuePlaceText(x.v) === text) : null);
+                n('venue').value = hit ? String(hit.i) : text ? 'manual' : '';
+                n('place').value = hit ? '' : text || '';
+                n('place').style.display = n('venue').value === 'manual' ? '' : 'none';
+            };
+            // 첫 번째로 고른 날짜의 내용으로 채운다: 이미 올린 공지 → 그 날짜에 보낸 알림톡 → 빈칸
+            const fill = () => {
+                const c = pkg(), d = dates[0], now = d && map[keyOf(c, d)];
+                const last = d && Object.entries(adminSettings.venue_guide_last || {}).find(([k]) => { const [kd, ...kv] = k.split('|'); return ptNormDate(kd) === d && kv.join('|') === c.venue; });
+                const from = now || (last && last[1]);
+                setPlace(from ? from.place : '');
+                n('time').value = from ? from.time : '';
+                wrap.querySelector('[data-hint]').textContent = now ? '지금 홈페이지에 공지 중인 내용이에요. 고쳐서 다시 올릴 수 있어요' : from ? `${ptMd(d)}에 보낸 알림톡 내용으로 채워뒀어요` : '';
+            };
+            const renderList = () => {
+                const ks = Object.keys(map).filter(k => map[k] && map[k].date >= today).sort();
+                wrap.querySelector('[data-list]').innerHTML = `<div style="font-size:13px;font-weight:800;color:#0F172A;margin-bottom:4px">지금 홈페이지에 공지 중 ${ks.length}건</div>` + (ks.length ? ks.map(k => `
+                    <div style="display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid #F1F5F9">
+                        <div style="flex:1;min-width:0;font-size:12px;color:#64748B;line-height:1.5"><b style="display:block;font-size:13px;color:#0F172A">${escapeHtml(map[k].artist)}</b>${ptMd(map[k].date)}(${wd(map[k].date)}) · <b style="color:#0E7490">${escapeHtml(map[k].time)}</b><br>${escapeHtml(map[k].place || '')}</div>
+                        <button type="button" data-off="${escapeHtml(k)}" style="flex-shrink:0;font-size:12px;font-weight:700;color:#DC2626;border:1px solid #FCA5A5;background:#fff;border-radius:8px;padding:7px 11px">내리기</button>
+                    </div>`).join('') : '<div style="font-size:12px;color:#94A3B8;padding:6px 0">아직 올린 공지가 없어요</div>');
+            };
+            n('venue').innerHTML = '<option value="">수령 장소를 골라주세요</option>' + (() => { let i = 0; return Object.keys(venues).map(r => `<optgroup label="${{ Seoul: '서울', Incheon: '인천', Gyeonggi: '경기' }[r] || r}">${venues[r].map(v => `<option value="${i++}">${escapeHtml(v.name)} — ${escapeHtml(v.place)}</option>`).join('')}</optgroup>`).join(''); })() + '<option value="manual">직접 입력</option>';
+            renderList();
+            wrap.addEventListener('change', e => {
+                if (e.target === n('pkg')) {
+                    const c = pkg();
+                    wrap.querySelector('[data-form]').style.display = c ? '' : 'none';
+                    if (!c) return;
+                    dates = [c.days.find(d => !map[keyOf(c, d)]) || c.days[0]];
+                    renderDays(); fill();
+                } else if (e.target === n('venue')) {
+                    const m = n('venue').value === 'manual';
+                    n('place').style.display = m ? '' : 'none';
+                    if (m) n('place').focus();
+                }
+            });
+            wrap.addEventListener('click', async e => {
+                if (e.target === wrap || e.target.closest('[data-close]')) return wrap.remove();
+                const day = e.target.closest('[data-day]');
+                if (day) {
+                    const d = day.dataset.day, before = dates[0];
+                    dates = dates.includes(d) ? dates.filter(x => x !== d) : [...dates, d].sort();
+                    renderDays();
+                    // 하루만 고른 상태에서 날짜가 바뀌면 그 날짜 내용으로 채움 (여러 날을 함께 고를 때는 적은 내용을 유지)
+                    if (dates.length === 1 && dates[0] !== before) fill();
+                    return;
+                }
+                const off = e.target.closest('[data-off]');
+                if (off) {
+                    const k = off.dataset.off;
+                    if (!confirm(`홈페이지에서 '${map[k].artist} ${ptMd(map[k].date)}' 수령 시간 공지를 내릴까요?`)) return;
+                    off.disabled = true;
+                    try { map = await ptUpdatePickupNotices(m => { delete m[k]; }); renderList(); if (pkg()) renderDays(); showToast('수령 시간 공지를 내렸어요'); }
+                    catch (err) { console.error('수령 시간 공지 내리기 실패', err); off.disabled = false; alert('공지를 내리지 못했어요.\n' + (err && err.message ? err.message : err)); }
+                    return;
+                }
+                const btn = e.target.closest('[data-save]');
+                if (!btn || btn.disabled) return;
+                const c = pkg(), place = placeNow(), time = n('time').value.trim(), picked = dates.slice();
+                if (!picked.length) return showToast('수령 날짜를 골라주세요');
+                if (!place) return showToast('수령 장소를 골라주세요');
+                if (!time) return showToast('수령 시간을 입력해주세요');
+                if (!confirm(`홈페이지에 수령 시간을 공지할까요?\n\n패키지: ${c.artist}\n날짜: ${picked.map(ptMd).join(', ')}\n장소: ${place}\n시간: ${time}`)) return;
+                btn.disabled = true; btn.textContent = '올리는 중...';
+                try {
+                    const nowIso = new Date().toISOString();
+                    map = await ptUpdatePickupNotices(m => picked.forEach(d => { m[keyOf(c, d)] = { date: d, venue: c.venue, artist: c.artist, place, time, sentAt: nowIso }; }));
+                    renderList(); renderDays();
+                    wrap.querySelector('[data-hint]').textContent = '';
+                    showToast('홈페이지에 수령 시간을 공지했어요');
+                } catch (err) { console.error('수령 시간 공지 저장 실패', err); alert('공지를 올리지 못했어요.\n' + (err && err.message ? err.message : err)); }
+                btn.disabled = false; btn.textContent = '홈페이지에 공지하기';
+            });
+            document.body.appendChild(wrap);
         }
         function openPickupTimeSurvey(focusName) {
             document.getElementById('pt-survey-popup')?.remove();
