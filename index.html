@@ -843,6 +843,11 @@
                                         </label>
                                     </div>
                                 </div>
+                                    <!-- [NEW] 2026-12-26 렌즈 번호 (ALL은 200·400 둘 다) -->
+                                    <div id="edit-lens-no-row" class="grid grid-cols-2 gap-4 mt-4" style="display:none">
+                                        <div id="edit-lens-no-box-200"><label class="input-label">✅ 200mm 렌즈 번호</label><input type="text" id="edit-lens-no-200" placeholder="예: 3" class="input-field font-tnum"></div>
+                                        <div id="edit-lens-no-box-400"><label class="input-label">✅ 400mm 렌즈 번호</label><input type="text" id="edit-lens-no-400" placeholder="예: 5" class="input-field font-tnum"></div>
+                                    </div>
                             </div>
                             
                             <div class="grid grid-cols-2 gap-4">
@@ -1434,7 +1439,7 @@
         }
 
         // [NEW] 2026-12-04 300U 렌즈: 메모의 '렌즈 200mm' 등은 화면에 안 보이고 모델명에 300U+200 / +400 / +ALL로 표시
-        const LENS_MEMO_RE = /\s*\/?\s*렌즈\s*(200mm\s*\+\s*400mm|200mm|400mm)\s*\/?\s*/;
+        const LENS_MEMO_RE = /\s*\/?\s*렌즈\s*(200mm\s*\+\s*400mm|200mm|400mm)(?:\s*\[([^\]]*)\])?\s*\/?\s*/; // [CHANGED] 2026-12-26 뒤의 [200#3,400#5] = 렌즈 번호
         function getLensTag(memo) {
             const m = String(memo || '').match(LENS_MEMO_RE);
             if (!m) return '';
@@ -1445,8 +1450,25 @@
             const m = String(oldMemo || '').match(LENS_MEMO_RE);
             const base = stripLensMemo(newMemo);
             if (!m) return base;
-            const lens = '렌즈 ' + m[1].replace(/\s+/g, ' ').trim();
+            const lens = '렌즈 ' + m[1].replace(/\s+/g, ' ').trim() + (m[2] ? ` [${m[2]}]` : '');
             return base ? lens + ' / ' + base : lens;
+        }
+        // [NEW] 2026-12-26 비보 렌즈 번호 — 메모에 '렌즈 200mm + 400mm [200#3,400#5]' 형태로 저장 (화면 메모에는 안 보임)
+        const LENS_KEYS = ['200', '400'];
+        const LENS_MEMO_TEXT = { '200': '렌즈 200mm', '400': '렌즈 400mm', 'ALL': '렌즈 200mm + 400mm' };
+        function lensKeysOfTag(tag) { return tag === 'ALL' ? ['200', '400'] : [tag === '400' ? '400' : '200']; } // ALL = 200·400 둘 다, 미기재 = 200(기본)
+        function getLensNos(memo) {
+            const m = String(memo || '').match(LENS_MEMO_RE), out = {};
+            if (m && m[2]) m[2].split(',').forEach(x => { const [k, v] = x.split('#'); if (LENS_KEYS.includes((k || '').trim()) && v) out[k.trim()] = v.trim(); });
+            return out;
+        }
+        function cleanLensNo(v) { return String(v || '').replace(/번$/, '').replace(/[\[\]#,\/]/g, '').trim().slice(0, 10); }
+        function buildLensMemo(tag, nos, restMemo) {
+            const t = LENS_MEMO_TEXT[tag] ? tag : '200';
+            const list = lensKeysOfTag(t).filter(k => cleanLensNo(nos[k])).map(k => `${k}#${cleanLensNo(nos[k])}`);
+            const lens = LENS_MEMO_TEXT[t] + (list.length ? ` [${list.join(',')}]` : '');
+            const rest = stripLensMemo(restMemo);
+            return rest ? lens + ' / ' + rest : lens;
         }
         function modelWithLens(model, memo) { const t = getLensTag(memo); if (!t || !model) return model; const s = String(model); const i = s.search(/\s*\+\s*보조배터리/); return i >= 0 ? s.slice(0, i) + '+' + t + s.slice(i) : s + '+' + t; } // [CHANGED] 2026-12-19 보조배터리가 붙어 있으면 렌즈는 모델 바로 뒤 (300U5+ALL+보조배터리)
         // [NEW] 2026-12-05 알림톡 #{모델}: 렌즈가 있으면 300U+200mm / 300U+400mm / 300U+200+400mm
@@ -2805,6 +2827,14 @@
         const DEFAULT_STOCK_PER_MODEL = 20;
         let inventoryCursorDate = new Date(); // 재고표에서 보여주는 기간의 시작일
 
+        // [NEW] 2026-12-26 비보 렌즈도 기종처럼 재고 관리 (stock_counts의 '200mm'·'400mm', ALL 예약은 양쪽에 1대씩)
+        //   홈페이지는 'vivo 200mm 렌즈'·'vivo 400mm 렌즈' 마감 날짜를 보고 그 렌즈가 든 상품을 마감 (서버 compute_stock_closure와 같은 규칙)
+        const STOCK_LENSES = ['200mm', '400mm'];
+        const STOCK_LIST = [...MODEL_LIST, ...STOCK_LENSES];
+        const SETTINGS_LENSES = ['vivo 200mm 렌즈', 'vivo 400mm 렌즈'];
+        const SETTINGS_STOCK_NAMES = [...SETTINGS_MODELS, ...SETTINGS_LENSES];
+        // 렌즈는 보유 대수를 입력하기 전에는 마감 계산을 하지 않음
+        function getTrackedStockList() { const c = getStockCounts(); return STOCK_LIST.filter(m => c[m] !== undefined); }
         function getStockCounts() {
             const saved = (settingsDraft && settingsDraft.stock_counts) || {};
             const counts = {};
@@ -2812,12 +2842,18 @@
                 const v = Number(saved[m]);
                 counts[m] = Number.isFinite(v) ? v : DEFAULT_STOCK_PER_MODEL;
             });
+            STOCK_LENSES.forEach(m => {
+                const v = saved[m];
+                if (v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v))) counts[m] = Number(v);
+            });
             return counts;
         }
         function setStockCount(model, value) {
             const current = getStockCounts();
-            current[model] = Math.max(0, parseInt(value, 10) || 0);
+            if (STOCK_LENSES.includes(model) && String(value).trim() === '') delete current[model]; // 렌즈 칸을 비우면 마감 계산 안 함
+            else current[model] = Math.max(0, parseInt(value, 10) || 0);
             setDraft('stock_counts', current);
+            if (STOCK_LENSES.includes(model)) { renderStockInputs(); renderInventoryTable(); renderLowStockAlerts(); }
             // [FIX] 보유 대수를 늘려도(재고 입고) 저장 버튼을 누르기 전까지 자동 마감이 안 풀리던 문제 —
             // 여기서 바로 재계산해서 동기화 (재고 부족 임박/설정 화면 미리보기와 동일하게 즉시 반영)
             syncStockClosureToHomepage();
@@ -2955,7 +2991,7 @@
             const countedStatuses = ['예약신청', '확정', '대기'];
             const requestCategories = ['연장신청', '백업신청', '변경신청', '취소신청', '주소변경신청'];
             const byModel = {};
-            MODEL_LIST.forEach(m => byModel[m] = []);
+            STOCK_LIST.forEach(m => byModel[m] = []);
             allData.forEach(item => {
                 if (!countedStatuses.includes(String(item.status || ''))) return;
                 if (requestCategories.includes(String(item.category || ''))) return;
@@ -2964,6 +3000,7 @@
                 const range = getOccupiedRange(item);
                 if (!range) return;
                 byModel[bucket].push(range);
+                getLensKeysOf(item).forEach(k => byModel[k + 'mm'].push(range)); // [NEW] 2026-12-26 비보 렌즈
             });
             return byModel;
         }
@@ -2979,10 +3016,10 @@
             const wrap = document.getElementById('stock-count-inputs');
             if (!wrap) return;
             const stock = getStockCounts();
-            wrap.innerHTML = MODEL_LIST.map(m => `
+            wrap.innerHTML = STOCK_LIST.map(m => `
                 <div class="flex flex-col gap-1">
                     <label class="text-[11px] font-bold text-slate-400 text-center">${m}</label>
-                    <input type="number" min="0" value="${stock[m]}" onchange="setStockCount('${m}', this.value)" class="h-10 rounded-lg border border-slate-200 text-center font-bold text-slate-800 text-sm outline-none focus:border-indigo-400">
+                    <input type="number" min="0" value="${stock[m] === undefined ? '' : stock[m]}" placeholder="입력" onchange="setStockCount('${m}', this.value)" class="h-10 rounded-lg border border-slate-200 text-center font-bold text-slate-800 text-sm outline-none focus:border-indigo-400">
                 </div>
             `).join('');
             renderStockAdjustReset();
@@ -3006,7 +3043,7 @@
             // 같은 모델·같은 대수가 이어진 날짜는 한 줄로 묶어서 보여줘요
             const all = (settingsDraft && settingsDraft.stock_date_counts) || {};
             const groups = [];
-            MODEL_LIST.concat(Object.keys(all).filter(m => !MODEL_LIST.includes(m))).forEach(m => {
+            STOCK_LIST.concat(Object.keys(all).filter(m => !STOCK_LIST.includes(m))).forEach(m => {
                 const keys = Object.keys(all[m] || {}).map(k => ({ k, d: sdcKeyToDate(k), v: Number(all[m][k]) })).filter(x => x.d).sort((a, b) => a.d - b.d);
                 keys.forEach(x => {
                     const g = groups.length && groups[groups.length - 1];
@@ -3014,7 +3051,7 @@
                     else groups.push({ m, v: x.v, start: x.d, end: x.d, keys: [x.k] });
                 });
             });
-            return groups.sort((a, b) => a.start - b.start || MODEL_LIST.indexOf(a.m) - MODEL_LIST.indexOf(b.m));
+            return groups.sort((a, b) => a.start - b.start || STOCK_LIST.indexOf(a.m) - STOCK_LIST.indexOf(b.m));
         }
         function renderStockDateCounts() {
             const box = document.getElementById('stock-date-counts');
@@ -3027,7 +3064,7 @@
             const base = getStockCounts();
             const today = new Date(); today.setHours(0, 0, 0, 0);
             const groups = getDateCountGroups();
-            const inputs = MODEL_LIST.map(m => {
+            const inputs = getTrackedStockList().map(m => {
                 const vals = keys.map(k => getDateStockCounts(m)[k]);
                 const same = vals.every(v => v === vals[0]);
                 const val = vals.length && vals[0] !== undefined && same ? vals[0] : '';
@@ -3146,7 +3183,7 @@
                 const d = parseDateKeyToDate(k);
                 list.push({ m, k, v: Number(all[m][k]) || 0, t: d ? d.getTime() : 0 });
             }));
-            const order = (typeof MODEL_LIST !== 'undefined' ? MODEL_LIST : []);
+            const order = STOCK_LIST;
             return list.sort((x, y) => x.t - y.t || order.indexOf(x.m) - order.indexOf(y.m));
         }
         function resetStockAdjustments() {
@@ -3219,9 +3256,150 @@
                 showToast(`수동 조정 ${pick.length}건을 리셋했어요`);
             };
         }
+        // ===== [NEW] 2026-12-26 비보 렌즈 번호·수량 =====
+        //   보유 대수는 다른 기종과 같이 stock_counts('200mm'·'400mm'), ALL 예약은 200·400 양쪽에 1대씩 계산
+        const LENS_COUNT_STATUSES = ['예약신청', '확정', '대기'];
+        const LENS_SKIP_CATEGORIES = ['연장신청', '백업신청', '변경신청', '취소신청', '주소변경신청'];
+        function getLensKeysOf(item) {
+            if (!item || LENS_SKIP_CATEGORIES.includes(String(item.category || '')) || getModelBucket(item.model) !== '300U') return [];
+            return lensKeysOfTag(getLensTag(item.memo));
+        }
+        function getLensOccupancy() {
+            const out = { '200': [], '400': [] };
+            allData.forEach(item => {
+                if (!LENS_COUNT_STATUSES.includes(String(item.status || ''))) return;
+                const keys = getLensKeysOf(item);
+                const range = keys.length && getOccupiedRange(item);
+                if (range) keys.forEach(k => out[k].push({ ...range, item, no: getLensNos(item.memo)[k] || '' }));
+            });
+            return out;
+        }
+        function lensNoBadges(item) {
+            const nos = getLensNos(item.memo);
+            return getLensKeysOf(item).filter(k => nos[k]).map(k => `<span class="text-[11px] font-bold border px-1.5 py-0.5 rounded shadow-sm whitespace-nowrap bg-sky-50 text-sky-700 border-sky-300">${k}mm ${escapeHtml(nos[k])}번</span>`).join('');
+        }
+        // 같은 번호 렌즈가 겹치는 날짜의 다른 예약에 이미 들어가 있는지
+        function findLensNoConflict(item, k, no) {
+            const me = getOccupiedRange(item);
+            if (!me || !no) return null;
+            const hit = getLensOccupancy()[k].find(r => String(r.item.row) !== String(item.row) && r.no === no &&
+                (r.start.getTime() * 2 + r.sHalf * 86400000) <= (me.end.getTime() * 2 + me.eHalf * 86400000) &&
+                (me.start.getTime() * 2 + me.sHalf * 86400000) <= (r.end.getTime() * 2 + r.eHalf * 86400000));
+            return hit ? hit.item : null;
+        }
+        function openLensNoPopup(rowId) {
+            const item = allData.find(i => String(i.row) === String(rowId));
+            if (!item) return;
+            const keys = getLensKeysOf(item), nos = getLensNos(item.memo);
+            const deviceNo = String(item.model || '').replace(/\s*\+?\s*보조배터리/g, '').replace(/300U/i, '').trim();
+            const old = document.getElementById('lens-no-popup'); if (old) old.remove();
+            const wrap = document.createElement('div');
+            wrap.id = 'lens-no-popup';
+            wrap.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:16px';
+            wrap.innerHTML = `<form class="bg-white rounded-2xl p-5 w-full shadow-xl" style="max-width:340px">
+                <div class="text-[16px] font-black text-slate-900">기기·렌즈 번호</div>
+                <div class="text-[12.5px] font-bold text-slate-500 mt-0.5 mb-3">${escapeHtml(item.name || '')} · ${escapeHtml(modelWithLens(String(item.model || ''), item.memo))}</div>
+                <label class="flex items-center gap-2 mb-2"><span class="text-[13px] font-black text-slate-700 shrink-0" style="width:76px">📱 300U</span><input type="text" data-device-no value="${escapeHtml(deviceNo)}" placeholder="기기 번호 (예: 5)" class="flex-1 min-w-0 h-11 px-3 rounded-xl border border-slate-300 font-black text-[15px] font-tnum outline-none focus:border-blue-500"></label>
+                ${keys.map(k => `<label class="flex items-center gap-2 mb-2"><span class="text-[13px] font-black text-slate-700 shrink-0" style="width:76px">✅ ${k}mm</span><input type="text" data-lens-no="${k}" value="${escapeHtml(nos[k] || '')}" placeholder="렌즈 번호 (예: 3)" class="flex-1 min-w-0 h-11 px-3 rounded-xl border border-slate-300 font-black text-[15px] font-tnum outline-none focus:border-blue-500"></label>`).join('')}
+                <div data-warn class="text-[12px] font-bold text-rose-600 leading-snug"></div>
+                <div class="flex gap-2 mt-3">
+                    <button type="button" data-cancel class="flex-1 h-11 rounded-xl bg-slate-100 text-slate-600 font-bold text-[14px]">취소</button>
+                    <button type="submit" class="flex-1 h-11 rounded-xl text-white font-black text-[14px]" style="background:#0064FF">저장</button>
+                </div></form>`;
+            document.body.appendChild(wrap);
+            const inputs = [...wrap.querySelectorAll('[data-lens-no]')];
+            const warn = () => {
+                wrap.querySelector('[data-warn]').innerHTML = inputs.map(inp => {
+                    const c = findLensNoConflict(item, inp.dataset.lensNo, cleanLensNo(inp.value));
+                    return c ? `⚠️ ${inp.dataset.lensNo}mm ${escapeHtml(cleanLensNo(inp.value))}번은 ${escapeHtml(c.name || '')}님 예약(${escapeHtml(c.startDate || '')} ~ ${escapeHtml(c.endDate || '')})과 겹쳐요` : '';
+                }).filter(Boolean).join('<br>');
+            };
+            inputs.forEach(i => i.addEventListener('input', warn));
+            warn();
+            wrap.onclick = e => { e.stopPropagation(); if (e.target === wrap) wrap.remove(); };
+            wrap.querySelector('[data-cancel]').onclick = () => wrap.remove();
+            const devInput = wrap.querySelector('[data-device-no]');
+            const save = focusNext => {
+                const next = {};
+                inputs.forEach(i => { next[i.dataset.lensNo] = i.value; });
+                wrap.remove();
+                saveDeviceLensNos(rowId, devInput.value, next, focusNext);
+            };
+            wrap.querySelector('form').onsubmit = e => { e.preventDefault(); save(false); };
+            // 엔터: 다음 칸 → 마지막 칸이면 저장하고 다음 예약으로 (기존 기기번호 입력과 같은 흐름)
+            const fields = [devInput, ...inputs];
+            fields.forEach((f, i) => f.addEventListener('keydown', e => {
+                if (e.key === 'Escape') { e.preventDefault(); wrap.remove(); return; }
+                if (e.key !== 'Enter' || e.isComposing) return;
+                e.preventDefault();
+                if (fields[i + 1]) { fields[i + 1].focus(); fields[i + 1].select(); } else save(true);
+            }));
+            devInput.focus();
+            devInput.select();
+        }
+        function saveDeviceLensNos(rowId, deviceNo, nos, focusNext) {
+            const item = allData.find(i => String(i.row) === String(rowId));
+            if (!item) return;
+            let nextRowId = null;
+            if (focusNext) {
+                const shown = Array.from(document.querySelectorAll('.list-row [id^="model-display-"]')).map(el => el.id.replace('model-display-', ''));
+                const at = shown.indexOf(String(rowId));
+                if (at !== -1) nextRowId = shown[at + 1] || null;
+            }
+            const oldMemo = item.memo, oldModel = item.model;
+            const model = '300U' + String(deviceNo || '').trim() + (String(oldModel || '').includes('보조배터리') ? '+보조배터리' : '');
+            const memo = buildLensMemo(getLensTag(oldMemo) || '200', nos, oldMemo);
+            const lensChanged = JSON.stringify(getLensNos(memo)) !== JSON.stringify(getLensNos(oldMemo));
+            const modelChanged = model.replace(/\s/g, '') !== String(oldModel || '').replace(/\s/g, '');
+            if (lensChanged || modelChanged) {
+                if (modelChanged) item.model = model;
+                if (lensChanged) item.memo = memo;
+                const sentModel = item.model, sentMemo = item.memo;
+                const payload = {
+                    type: 'update', row: item.row, sheetName: item.sheetName || '예약내역',
+                    name: item.name || '', phone: item.phone || '', orderTime: item.orderTime || '', zipCode: item.zipCode || '', address: item.address || '',
+                    startDate: item.startDate || '', endDate: item.endDate || '', delivery: item.delivery || '', returnWay: item.returnWay || '',
+                    status: item.status || '', tracking: item.trackingNumber || '', model: sentModel || '', memo: sentMemo || '', totalPrice: item.totalPrice || 0
+                };
+                apiFetch(API_URL, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload) })
+                    .then(res => res.json())
+                    .then(data => { if (data.result !== 'success') throw new Error('서버 오류'); showToast('기기·렌즈 번호를 저장했어요'); })
+                    .catch(() => {
+                        const cur = allData.find(i => String(i.row) === String(rowId));
+                        if (cur && cur.model === sentModel) cur.model = oldModel;
+                        if (cur && cur.memo === sentMemo) cur.memo = oldMemo;
+                        filterData(true);
+                        showToast('저장하지 못해 기기·렌즈 번호를 되돌렸어요. 다시 시도해 주세요.');
+                    });
+                filterData(true);
+            }
+            if (nextRowId) setTimeout(() => enableInlineEdit(null, nextRowId), 10);
+        }
+        function renderLensStockBox() {
+            const table = document.getElementById('inventory-table-wrap');
+            if (!table) return;
+            let box = document.getElementById('lens-stock-box');
+            if (!box) { box = document.createElement('div'); box.id = 'lens-stock-box'; box.className = 'mt-4 p-3 rounded-xl border border-slate-200'; table.insertAdjacentElement('afterend', box); }
+            const occ = getLensOccupancy();
+            const today = new Date(); today.setHours(0, 0, 0, 0);
+            box.innerHTML = `<div class="text-[12px] font-black text-slate-600 mb-0.5">🔭 비보 렌즈 수량·번호</div>
+                <div class="text-[11px] text-slate-400 leading-snug mb-2">오늘 나가 있는 렌즈 번호예요. ALL 예약은 200mm·400mm 양쪽에 1대씩 계산해요.</div>
+                <div class="grid grid-cols-2 gap-2">${LENS_KEYS.map(k => {
+                    const used = countUsedOn(occ[k], today), todayKey = settingsDateKey(today.getFullYear(), today.getMonth() + 1, today.getDate());
+                    const total = getStockCounts()[k + 'mm'] === undefined ? null : getDayStockTotal(k + 'mm', todayKey) + (getManualAdjustments(k + 'mm')[todayKey] || 0);
+                    const out = occ[k].filter(r => r.start <= today && r.end >= today).sort((a, b) => (parseInt(a.no, 10) || 9999) - (parseInt(b.no, 10) || 9999));
+                    return `<div class="rounded-xl bg-slate-50 p-3 min-w-0">
+                        <div class="flex items-center justify-between gap-2 mb-2"><span class="text-[13px] font-black text-slate-800">${k}mm</span>
+                            <span class="text-[11px] font-bold text-slate-400 whitespace-nowrap">보유 ${total === null ? '미입력' : total + '대'}</span></div>
+                        <div class="text-[12px] font-bold text-slate-500 mb-1.5">오늘 사용 ${used}대${total === null ? '' : ` · 남음 <span class="${total - used <= 0 ? 'text-rose-600' : 'text-emerald-700'} font-black">${total - used}대</span>`}</div>
+                        ${out.map(r => `<div class="text-[12px] font-bold text-slate-700 truncate"><span class="${r.no ? 'text-sky-700' : 'text-slate-400'} font-black">${r.no ? escapeHtml(r.no) + '번' : '미배정'}</span> ${escapeHtml(r.item.name || '')} <span class="text-slate-400">~${r.end.getMonth() + 1}/${r.end.getDate()}</span></div>`).join('') || '<div class="text-[12px] text-slate-400">오늘 나가 있는 렌즈가 없어요</div>'}
+                    </div>`;
+                }).join('')}</div>`;
+        }
         function renderInventoryTable() {
             const wrap = document.getElementById('inventory-table-wrap');
             if (!wrap) return;
+            renderLensStockBox(); // [NEW] 2026-12-26
 
             const stock = getStockCounts();
             const occupancy = getInventoryOccupancy();
@@ -3238,7 +3416,7 @@
             const todayKey = new Date(); todayKey.setHours(0, 0, 0, 0);
 
             const theadHtml = `<th class="text-left px-2.5 py-1.5 sticky left-0 bg-slate-50 z-10">날짜</th>` +
-                MODEL_LIST.map(m => `<th class="px-2.5 py-1.5 text-center whitespace-nowrap">${m}</th>`).join('');
+                STOCK_LIST.map(m => `<th class="px-2.5 py-1.5 text-center whitespace-nowrap ${STOCK_LENSES.includes(m) ? 'text-sky-600' : ''}">${m}</th>`).join('');
 
             const rowsHtml = days.map(d => {
                 const wd = weekdayLabels[d.getDay()];
@@ -3247,11 +3425,12 @@
                 const isToday = d.getTime() === todayKey.getTime();
                 const rowBg = isToday ? 'bg-indigo-50/60' : 'bg-white';
 
-                const cells = MODEL_LIST.map(m => {
+                const cells = STOCK_LIST.map(m => {
                     const dayKey = settingsDateKey(d.getFullYear(), d.getMonth() + 1, d.getDate());
                     const total = getDayStockTotal(m, dayKey); // [CHANGED] 2026-12-12 날짜별 보유 대수
                     const isDateCount = getDateStockCounts(m)[dayKey] !== undefined;
                     const used = countUsedOn(occupancy[m], d);
+                    if (stock[m] === undefined) return `<td class="px-2.5 py-1.5 text-center font-tnum font-bold text-slate-500 whitespace-nowrap">${used}<span class="text-slate-300 font-normal">대 사용</span></td>`; // 렌즈 보유 대수 미입력
                     const avail = total + (getManualAdjustments(m)[dayKey] || 0) - used;
                     let cls = 'text-emerald-700';
                     if (avail <= 0) cls = 'text-rose-600 font-black';
@@ -3339,7 +3518,7 @@
             const occupancy = getInventoryOccupancy();
 
             const alerts = [];
-            MODEL_LIST.forEach(model => {
+            getTrackedStockList().forEach(model => {
                 const total = stock[model];
                 const threshold = total <= LOW_STOCK_TIGHT_STOCK_MAX ? LOW_STOCK_THRESHOLD_TIGHT : LOW_STOCK_THRESHOLD;
                 const ranges = occupancy[model];
@@ -3377,10 +3556,11 @@
             const stock = getStockCounts();
             const occupancy = getInventoryOccupancy();
             const modelNameMap = {};
-            MODEL_LIST.forEach((m, i) => { modelNameMap[m] = SETTINGS_MODELS[i]; });
+            STOCK_LIST.forEach((m, i) => { modelNameMap[m] = SETTINGS_STOCK_NAMES[i]; });
 
             const result = {};
-            MODEL_LIST.forEach(model => {
+            SETTINGS_LENSES.forEach(n => { result[n] = []; }); // 보유 대수 미입력 렌즈는 마감 없음
+            getTrackedStockList().forEach(model => {
                 const total = stock[model];
                 const ranges = occupancy[model];
                 const adjust = getStockAdjustments(model);
@@ -3765,7 +3945,7 @@
             const availableOnsite = settingsDraft.available_onsite_dates || [];
             const venueAvailableDates = settingsDraft.venue_available_dates || {};
             return {
-                model: SETTINGS_MODELS.some(m => (blockedSchedule[m] || []).includes(dateKey) || (stockBlockedSchedule[m] || []).includes(dateKey)),
+                model: SETTINGS_STOCK_NAMES.some(m => (blockedSchedule[m] || []).includes(dateKey) || (stockBlockedSchedule[m] || []).includes(dateKey)),
                 delivery: SETTINGS_DELIVERY_METHODS.some(m => (blockedDelivery[m.key] || []).includes(dateKey)),
                 onsite: availableOnsite.includes(dateKey),
                 venue: ((venueAvailableDates[dateKey] || {}).venues || []).length > 0
@@ -3928,8 +4108,8 @@
                 note = '📦 표시는 재고 부족(품절)으로 자동 마감된 모델이에요. 직접 끄고 켤 수도 있지만, 재고가 남아있는 한 다음 계산 때 다시 자동으로 켜져요.';
                 const blocked = settingsDraft.blocked_schedule || {};
                 const stockBlocked = settingsDraft.stock_blocked_schedule || {}; // [NEW] 재고 품절 자동 마감
-                items = SETTINGS_MODELS.map((m, mi) => ({
-                    stockModel: MODEL_LIST[mi], // [NEW] 2026-12-12 품절(자동) → 이 날짜만 수량 추가
+                items = SETTINGS_STOCK_NAMES.map((m, mi) => ({
+                    stockModel: STOCK_LIST[mi], // [NEW] 2026-12-12 품절(자동) → 이 날짜만 수량 추가
                     label: m, on: keys.length > 0 && keys.every(k => (blocked[m] || []).includes(k)),
                     toggle: `toggleSettingModel('${encodeURIComponent(m)}')`,
                     autoNote: (keys.length > 0 && keys.every(k => (stockBlocked[m] || []).includes(k))) ? '📦 재고 품절로 자동 마감됨' : ''
@@ -5023,7 +5203,9 @@
 
                 // [NEW] 재고 부족 임박 항목 클릭: 그 기간에 해당 모델 재고를 차지하고 있는 예약만 표시
                 if (activeLowStockFilter) {
-                    if (getModelBucket(item.model) !== activeLowStockFilter.model) return false;
+                    if (STOCK_LENSES.includes(activeLowStockFilter.model)
+                        ? !getLensKeysOf(item).includes(activeLowStockFilter.model.replace('mm', ''))
+                        : getModelBucket(item.model) !== activeLowStockFilter.model) return false;
                     if (!['예약신청', '확정', '대기'].includes(status)) return false;
                     if (isRequestRow) return false;
                     const range = getOccupiedRange(item);
@@ -5702,12 +5884,14 @@
                 if (modelSummary) {
                     const modelCounts = {};
                     let batteryCount = 0;
+                    const lensCounts = { '200': 0, '400': 0 }; // [NEW] 2026-12-26 비보 렌즈 개수 (ALL은 200·400 둘 다)
                     selectedRows.forEach(rowId => {
                         const item = allData.find(i => String(i.row) === String(rowId));
                         if (item) {
                             const isBackup = String(item.category).includes('백업') || String(item.model).includes('백업') || String(item.memo).includes('백업');
                             if (isBackup) hasBackup = true;
 
+                            getLensKeysOf(item).forEach(k => { lensCounts[k]++; });
                             if (item.model) {
                                 if (String(item.model).includes('보조배터리')) batteryCount++;
                                 let rawModel = String(item.model || '').replace(/\+?\s*보조배터리/g, '').trim();
@@ -5734,6 +5918,9 @@
                     for (const [mod, cnt] of sortedModelCounts) {
                         html += `<span class="inline-flex items-center justify-center text-[13px] font-extrabold text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-200 whitespace-nowrap tracking-tight shadow-sm leading-none">${mod} <span class="text-indigo-500 ml-1 text-[14px]">${cnt}</span></span>`;
                     }
+                    LENS_KEYS.forEach(k => {
+                        if (lensCounts[k] > 0) html += `<span class="inline-flex items-center justify-center text-[13px] font-extrabold px-2.5 py-1 rounded-lg border whitespace-nowrap tracking-tight shadow-sm leading-none" style="color:#0A7FAB;background:#E7F6FC;border-color:#B9E3F3">${k}mm <span class="ml-1 text-[14px]" style="color:#13A8DE">${lensCounts[k]}</span></span>`;
+                    });
                     if (batteryCount > 0) {
                         html += `<span class="inline-flex items-center justify-center text-[13px] font-extrabold text-yellow-700 bg-yellow-50 px-2.5 py-1 rounded-lg border border-yellow-200 whitespace-nowrap tracking-tight shadow-sm leading-none">⚡ <span class="text-yellow-600 ml-1 text-[14px]">${batteryCount}</span></span>`;
                     }
@@ -6865,9 +7052,10 @@
                     </div>
 
                     <!-- 부가 배지 (있을 때만) -->
-                    ${(hasBattery || isBackup || isExtension || duplicateBadgeHtml || isOfficePickup) ? `
+                    ${(hasBattery || isBackup || isExtension || duplicateBadgeHtml || isOfficePickup || lensNoBadges(item)) ? `
                     <div class="flex items-center gap-1 flex-wrap w-full">
                         ${duplicateBadgeHtml}
+                        ${lensNoBadges(item)}
                         ${hasBattery ? `<span class="text-[10px] font-bold bg-yellow-50 text-yellow-600 border border-yellow-200 px-1.5 py-0.5 rounded shadow-sm">⚡ 배터리</span>` : ''}
                         ${backupBadgeHtml}
                         ${isExtension ? `<span class="text-[10px] font-bold bg-emerald-50 text-emerald-600 border border-emerald-200 px-1.5 py-0.5 rounded shadow-sm">⏳ 연장</span>` : ''}
@@ -6980,6 +7168,9 @@
 
             const item = allData.find(i => String(i.row) === String(rowId));
             if(!item) return;
+
+            // [NEW] 2026-12-26 비보(300U)는 기기번호와 렌즈 번호를 한 창에서 입력
+            if (getLensKeysOf(item).length) { openLensNoPopup(rowId); return; }
 
             const container = document.getElementById(`model-display-${rowId}`);
             if(!container) return;
@@ -7704,6 +7895,8 @@
             let matchedModel = '기타', deviceId = rawModel;
             const models = ['23U', '24U', '25U', '26U', '17PM', '17P', '18PM', '18P', '300U'];
             for (const m of models) { if (rawModel.toUpperCase().includes(m)) { matchedModel = m; deviceId = rawModel.replace(new RegExp(m, 'i'), '').trim(); break; } }
+            const lensNos = getLensNos(item.memo); // [NEW] 2026-12-26 렌즈 번호
+            LENS_KEYS.forEach(k => { document.getElementById('edit-lens-no-' + k).value = lensNos[k] || ''; });
             document.getElementById('edit-lens').value = getLensTag(item.memo) || '200'; // [NEW] 2026-12-06 렌즈 (기본 200)
             selectEditModel(matchedModel);
             document.getElementById('edit-device-id').value = deviceId;
@@ -7762,18 +7955,21 @@
             // [NEW] 2026-12-06 300U일 때만 렌즈 선택 표시
             const lensBox = document.getElementById('edit-lens-box');
             if (lensBox) lensBox.style.display = modelName === '300U' ? '' : 'none';
+            document.getElementById('edit-lens-no-row').style.display = modelName === '300U' ? '' : 'none';
             const lensVal = document.getElementById('edit-lens').value || '200';
             document.querySelectorAll('.lens-chip').forEach(b => b.classList.toggle('active', b.dataset.lens === lensVal));
+            updateEditLensNoBoxes(lensVal);
         }
         // [NEW] 2026-12-06 비보 렌즈 변경: 200=0 · 400=+5,000 · ALL=+10,000 차액을 결제 금액에 반영
         const LENS_EDIT_PRICE = { '200': 0, '400': 10000, 'ALL': 15000 }; // [CHANGED] 2026-12-12 렌즈 5천원 인상
-        const LENS_EDIT_MEMO = { '200': '렌즈 200mm', '400': '렌즈 400mm', 'ALL': '렌즈 200mm + 400mm' };
+        function updateEditLensNoBoxes(v) { LENS_KEYS.forEach(k => { document.getElementById('edit-lens-no-box-' + k).style.display = lensKeysOfTag(v).includes(k) ? '' : 'none'; }); }
         function selectEditLens(v) {
             const input = document.getElementById('edit-lens');
             const prev = input.value || '200';
             if (prev === v) return;
             input.value = v;
             document.querySelectorAll('.lens-chip').forEach(b => b.classList.toggle('active', b.dataset.lens === v));
+            updateEditLensNoBoxes(v);
             const diff = LENS_EDIT_PRICE[v] - LENS_EDIT_PRICE[prev];
             const priceInput = document.getElementById('edit-price');
             const cur = parseInt(String(priceInput.value || 0).replace(/[^0-9]/g, '')) || 0;
@@ -7802,7 +7998,7 @@
                 startDate: document.getElementById('edit-start').value, endDate: document.getElementById('edit-end').value, 
                 delivery: document.getElementById('edit-delivery').value, returnWay: document.getElementById('edit-return-way').value, 
                 status: document.getElementById('edit-status-val').value, tracking: document.getElementById('edit-tracking').value,
-                model: finalModel, memo: (modelType === '300U' ? (() => { const b = stripLensMemo(document.getElementById('edit-memo').value); const l = LENS_EDIT_MEMO[document.getElementById('edit-lens').value || '200']; return b ? l + ' / ' + b : l; })() : stripLensMemo(document.getElementById('edit-memo').value)) /* [CHANGED] 2026-12-06 300U가 아니면 렌즈 없음 */, totalPrice: document.getElementById('edit-price').value,
+                model: finalModel, memo: (modelType === '300U' ? buildLensMemo(document.getElementById('edit-lens').value, { '200': document.getElementById('edit-lens-no-200').value, '400': document.getElementById('edit-lens-no-400').value }, document.getElementById('edit-memo').value) : stripLensMemo(document.getElementById('edit-memo').value)) /* [CHANGED] 2026-12-06 300U가 아니면 렌즈 없음 */, totalPrice: document.getElementById('edit-price').value,
                 review: document.getElementById('edit-review-event').value, account: document.getElementById('edit-account').value
             };
 
@@ -8845,7 +9041,7 @@
                 <div class="text-[12px] font-bold text-slate-400 px-1 mb-1.5">📦 재고 관리</div>
                 <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-3.5 mb-4">
                     <p class="text-[11.5px] text-slate-500 leading-relaxed mb-2.5">
-                        모델별 보유 대수를 입력해두면, 예약 현황(신청·확정·대기 상태만 반영)을 바탕으로 날짜별 대여 가능 대수를 계산해서 보여줘요.<br>
+                        모델별 보유 대수와 비보 렌즈(200mm·400mm) 대수를 입력해두면, 예약 현황(신청·확정·대기 상태만 반영)을 바탕으로 날짜별 대여 가능 대수를 계산해서 보여줘요.<br>
                         <span class="text-slate-400">수령 방법과 상관없이 택배수령처럼 계산해서 수령일 하루 전부터, 반납은 반납일까지 재고에서 제외해요.</span>
                     </p>
                     <div class="text-[11px] font-bold text-slate-400 mb-1.5">모델별 보유 대수</div>
