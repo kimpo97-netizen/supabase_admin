@@ -6693,7 +6693,7 @@
             venue_guide: { label: '공연장 안내', sentField: 'venueGuideSentAt' },
             identity_verify: { label: '본인 인증 요청', sentField: 'identityVerifySentAt' },
             // [NEW] 2026-11-04 등기번호 제출 안내 (반납 등기번호를 아직 안 알려준 고객에게)
-            return_tracking_request: { label: '등기번호 제출 안내', sentField: 'returnTrackRequestSentAt' },
+            return_tracking_request: { label: '등기번호 제출 안내', sentField: 'returnTrackRequestSentAt', skipIfField: 'returnTrackingNumber', skipLabel: '이미 등기번호를 제출한', targetLabel: '등기번호를 제출하지 않은 고객 ' },
             // [NEW] 2026-11-05 공지방 — 공연장 수령 안내(자세히 보기) 알림톡 KA01TP260803125615779ub8scUfDnZF (서버 템플릿 키 venue_guide)
             notice_room: { label: '공지방(공연장 수령 안내)', sentField: 'noticeRoomSentAt', serverKey: 'venue_guide' },
             // [NEW] 2026-11-07 수령 희망 시간 선택 안내 알림톡 KA01TP261104132315455IZo3aQyCcmI ([희망 시간 선택하기] 버튼은 템플릿 고정 링크)
@@ -6781,7 +6781,7 @@
             }
 
             showAppConfirm(
-                `${items.length}건(연락처 ${phones.length}명)에게\n'${tpl.label}' 알림톡을 발송하시겠습니까?${alimtalkSkipNote}`,
+                `${tpl.targetLabel || ''}${items.length}건(연락처 ${phones.length}명)에게\n'${tpl.label}' 알림톡을 발송하시겠습니까?${alimtalkSkipNote}`,
                 async () => {
                     try {
                         const { data, error } = await sb.functions.invoke('send-alimtalk', {
