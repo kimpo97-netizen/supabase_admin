@@ -2201,11 +2201,11 @@
         }
 
         // 예약의 review 필드(카카오맵/블로그/트위터/홈페이지/선택안함) 값으로 리뷰 요청 알림톡 templateKey를 고른다. 매칭 안 되면 null.
-        function reviewTemplateKeyFor(reviewType) {
+        function reviewTemplateKeyFor(reviewType, item) {
             const r = String(reviewType || '');
             if (r.includes('카카오맵')) return 'review_kakaomap';
             if (r.includes('블로그')) return 'review_blog';
-            if (r.includes('트위터')) return 'review_twitter';
+            if (r.includes('트위터')) return isVivoReservation(item) ? 'review_twitter_vivo' : 'review_twitter'; // [CHANGED] 2026-12-28 비보는 전용 템플릿(변수 없음)
             if (r.includes('홈페이지')) return 'review_homepage';
             if (r.includes('선택안함')) return 'review_none';
             return null;
@@ -6010,7 +6010,7 @@
                     }
                     // [NEW] 반납/반납완료로 새로 바뀌는 건 → 리뷰 요청 알림톡 발송 대상으로 기록
                     if ((newStatus === '반납' || newStatus === '반납완료') && prevStatus !== '반납' && prevStatus !== '반납완료') {
-                        reviewNotifyTargets.push({ phone: item.phone, name: item.name, review: item.review });
+                        reviewNotifyTargets.push({ phone: item.phone, name: item.name, review: item.review, model: item.model });
                     }
                     // [NEW] 확정으로 새로 바뀌는 실제 예약건(예약관리 신청건 제외) → 예약확정 안내 알림톡 발송 대상으로 기록
                     if (newStatus === '확정' && prevStatus !== '확정' && (!category || category === '예약신청')) {
@@ -6115,10 +6115,10 @@
                     sendAdminAlimtalk('waiting', phone, {});
                 }
                 // [NEW] 저장 성공 후에만 리뷰 요청 알림톡 발송 (일괄변경)
-                for (const { phone, name, review } of reviewNotifyTargets) {
-                    const reviewKey = reviewTemplateKeyFor(review);
+                for (const { phone, name, review, model } of reviewNotifyTargets) {
+                    const reviewKey = reviewTemplateKeyFor(review, { model });
                     if (reviewKey) {
-                        sendAdminAlimtalk(reviewKey, phone, reviewKey === 'review_none' ? {} : { '#{이름}': name || '' });
+                        sendAdminAlimtalk(reviewKey, phone, ['review_none', 'review_twitter_vivo'].includes(reviewKey) ? {} : { '#{이름}': name || '' });
                     }
                 }
                 // [NEW] 저장 성공 후에만 예약확정 안내 알림톡 발송 (일괄변경)
@@ -8187,9 +8187,9 @@
 
                     // 반납/반납완료로 새로 바뀌면 → 예약 시 선택한 리뷰 플랫폼으로 리뷰 요청 안내
                     if ((newStatus === '반납' || newStatus === '반납완료') && (oldStatus !== '반납' && oldStatus !== '반납완료')) {
-                        const reviewKey = reviewTemplateKeyFor(payload.review);
+                        const reviewKey = reviewTemplateKeyFor(payload.review, payload);
                         if (reviewKey) {
-                            sendAdminAlimtalk(reviewKey, payload.phone, reviewKey === 'review_none' ? {} : { '#{이름}': payload.name || '' });
+                            sendAdminAlimtalk(reviewKey, payload.phone, ['review_none', 'review_twitter_vivo'].includes(reviewKey) ? {} : { '#{이름}': payload.name || '' });
                         }
                     }
 
