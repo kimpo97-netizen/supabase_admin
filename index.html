@@ -7033,6 +7033,7 @@
                         <div class="flex-1"></div>
                         ${String(item.delivery || '').includes('퀵') ? `<button type="button" onclick="event.stopPropagation(); copyQuickInfoFromList('${item.row}')" class="shrink-0 flex items-center gap-1 text-[11px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-1 rounded-lg active:bg-sky-100">🏍️ 퀵</button>` : ''}
                         ${ptCardBadge(item)}
+                        ${refCardBadge(item)}
                         ${item.isPackage
                             ? `<button type="button" onclick="event.stopPropagation(); copyRefundInfo('${item.row}')" class="package-badge shrink-0" style="font-size:11px; padding:4px 8px; border-radius:8px;" title="콘서트 패키지 예약 · 탭하면 환불 계좌 복사">🎁 패키지</button>`
                             : `<button type="button" onclick="event.stopPropagation(); copyRefundInfo('${item.row}')" class="shrink-0 flex items-center gap-1 text-[11px] font-bold text-rose-600 bg-rose-50 border border-rose-200 px-2 py-1 rounded-lg active:bg-rose-100">💰 환불</button>`}
@@ -9664,6 +9665,25 @@
         function ptTodayStr() {
             const d = new Date(Date.now() + 9 * 3600 * 1000);
             return d.toISOString().slice(0, 10);
+        }
+        // [NEW] 2027-01-01 추천 코드로 예약한 건 표시 — 누르면 추천한 손님 확인
+        function refCardBadge(item) {
+            const used = Number(item.referralCreditUsed) || 0;
+            const st = 'flex-shrink:0;font-size:11px;font-weight:800;border-radius:8px;padding:4px 8px;line-height:1.2;white-space:nowrap;';
+            return (item.referralCode ? `<button type="button" data-code="${escapeHtml(item.referralCode)}" data-amt="${Number(item.referralDiscount) || 0}" onclick="event.stopPropagation(); openReferrer(this.dataset.code, this.dataset.amt)" title="추천 코드 ${escapeHtml(item.referralCode)} (클릭: 추천한 손님 보기)" style="${st}color:#6D28D9;background:#F5F3FF;border:1px solid #DDD6FE;cursor:pointer">🤝 추천</button>` : '')
+                + (used ? `<span title="추천 적립금 사용" style="${st}color:#6D28D9;background:#fff;border:1px solid #DDD6FE">적립금 -${used.toLocaleString()}</span>` : '');
+        }
+        async function openReferrer(code, amt) {
+            try {
+                const { data, error } = await sb.from('referral_codes').select('name, phone').eq('code', code).maybeSingle();
+                if (error) throw error;
+                if (data && data.phone === 'ADMIN') { showAppAlert(`관리자 코드: ${code}\n이 예약 할인: ${Number(amt).toLocaleString()}원`, '관리자 코드', '🤝'); return; }
+                const who = data ? `${data.name} (${String(data.phone).replace(/^(\d{3})(\d{4})(\d{4})$/, '$1-$2-$3')})` : '찾을 수 없음';
+                showAppAlert(`추천 코드: ${code}\n추천한 손님: ${who}\n이 예약 할인: ${Number(amt).toLocaleString()}원\n\n반납완료로 바꾸면 추천한 손님에게 적립돼요.`, '추천 정보', '🤝');
+            } catch (e) {
+                console.error('추천인 조회 실패', e);
+                showAppAlert('추천한 손님을 불러오지 못했어요.', '추천 정보', '⚠️');
+            }
         }
         function ptCardBadge(item) {
             if (item.delivery !== '공연장수령' || !item.pickupTimePref) return '';
