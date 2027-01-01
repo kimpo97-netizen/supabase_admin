@@ -2766,7 +2766,7 @@
         // 자동저장 없음: 모든 수정은 로컬 임시본(settingsDraft)에만 반영되고, "저장" 버튼을 눌러야 서버에 반영됩니다.
         const SETTINGS_MODELS = ["갤럭시 S23울트라", "갤럭시 S24울트라", "갤럭시 S25울트라", "갤럭시 S26울트라", "아이폰 17프로", "아이폰 17프로맥스", "아이폰 18프로", "아이폰 18프로맥스", "vivo X300 울트라"];
         const SETTINGS_VENUE_REGIONS = {
-            Seoul: ["고척 스카이돔", "티켓링크 아레나", "블루스퀘어", "잠실 실내체육관", "KSPO DOME", "고려대 화정체육관", "장충체육관", "예스24 라이브", "코엑스", "KBS아레나", "광운대학교 동해문화예술관"],
+            Seoul: ["고척 스카이돔", "티켓링크 아레나", "블루스퀘어", "잠실 실내체육관", "KSPO DOME", "고려대 화정체육관", "장충체육관", "예스24 라이브", "코엑스", "KBS아레나", "광운대 동해예술관"],
             Incheon: ["인스파이어 아레나", "아시아드 주경기장", "문학경기장", "송도컨벤시아"],
             Gyeonggi: ["고양 종합운동장", "킨텍스"]
         };
@@ -9420,18 +9420,19 @@
         const PM_AMT = { review_simple: 2000, review_sns: 5000 };
         const pmPhone = p => String(p || '').replace(/^(\d{3})(\d{3,4})(\d{4})$/, '$1-$2-$3');
         const pmAt = v => new Date(v).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-        let pmTab = 'pending';
+        let pmTab = 'pending', pmDupN = 0;
         function openPointManager() {
             document.getElementById('point-manager').classList.remove('hidden');
             document.body.style.overflow = 'hidden';
             pmLoad('pending');
+            sb.rpc('admin_point_duplicates').then(({ data }) => { pmDupN = (data || []).length; pmTabs(); });
         }
         function closePointManager() {
             document.getElementById('point-manager').classList.add('hidden');
             document.body.style.overflow = '';
         }
         function pmTabs() {
-            document.getElementById('pm-tabs').innerHTML = [['pending', '승인 대기'], ['gone', '삭제된 글'], ['done', '처리 내역'], ['find', '고객별']].map(([k, l]) =>
+            document.getElementById('pm-tabs').innerHTML = [['pending', '승인 대기'], ['gone', '삭제된 글'], ['dup', '중복 의심' + (pmDupN ? ' ' + pmDupN : '')], ['done', '처리 내역'], ['find', '고객별']].map(([k, l]) =>
                 `<button type="button" onclick="pmLoad('${k}')" style="padding:9px 16px;border-radius:12px;font-size:13px;font-weight:800;${k === pmTab ? 'background:#4F46E5;color:#fff' : 'background:#F1F5F9;color:#475569'}">${l}</button>`).join('');
         }
         async function pmLoad(tab) {
@@ -9446,11 +9447,32 @@
                 return;
             }
             box.innerHTML = pmMsg('불러오는 중...');
+            if (tab === 'dup') {
+                const { data, error } = await sb.rpc('admin_point_duplicates');
+                if (pmTab !== tab) return;
+                if (error) { console.error(error); box.innerHTML = pmMsg('불러오지 못했어요.'); return; }
+                pmDupN = data.length;
+                pmTabs();
+                box.innerHTML = data.length ? '<p style="margin-bottom:12px;font-size:13px;line-height:1.5;color:#475569">손님 2명 이상이 같은 계정으로 팔로우 포인트를 받았어요. 회수해서 1명만 남으면 목록에서 사라져요.</p>' + data.map(pmDupCard).join('') : pmMsg('같은 계정으로 포인트를 받은 손님이 없어요.');
+                return;
+            }
             const q = sb.from('point_claims').select('*');
             const { data, error } = await (tab === 'pending' ? q.eq('status', 'pending') : tab === 'gone' ? q.eq('gone', true) : q.neq('status', 'pending')).order('id', { ascending: false }).limit(200);
             if (pmTab !== tab) return;
             if (error) { console.error(error); box.innerHTML = pmMsg('불러오지 못했어요.'); return; }
             box.innerHTML = data.length ? data.map(pmCard).join('') : pmMsg(tab === 'pending' ? '승인할 리뷰가 없어요.' : tab === 'gone' ? '포인트를 받은 뒤 없어진 글이 없어요.' : '처리한 내역이 없어요.');
+        }
+        // [NEW] 2027-01-01 같은 SNS 계정으로 손님 2명 이상이 팔로우 포인트를 받은 경우
+        const pmSnsUrl = (kind, id) => (kind === 'follow_x' ? 'https://x.com/' : 'https://www.instagram.com/') + encodeURIComponent(id);
+        function pmDupCard(c) {
+            return `<div style="background:#fff;border:1px solid #E2E8F0;border-radius:16px;padding:16px;margin-bottom:10px">
+                <p style="font-size:15px;font-weight:800;color:#0F172A;overflow-wrap:anywhere">${PM_KIND[c.kind]} <a href="${pmSnsUrl(c.kind, c.handle)}" target="_blank" rel="noopener noreferrer" style="color:#4F46E5;text-decoration:underline">@${escapeHtml(c.handle)}</a> <span style="color:#B45309">손님 ${c.cnt}명</span></p>
+                <div style="margin-top:8px">${c.people.map(x => {
+                    const used = x.amount - x.remaining - x.held;
+                    return `<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid #F1F5F9;font-size:14px">
+                        <span style="flex:1;min-width:0"><b>${escapeHtml(x.name || '이름 없음')}</b> ${escapeHtml(pmPhone(x.phone))}<br><span style="font-size:12px;color:#64748B">${pmAt(x.created_at)} 받음${used > 0 ? ` · ${used.toLocaleString()}P 사용함` : ''}${x.revoked ? ' · <b style="color:#E11D48">회수됨</b>' : ''}</span></span>
+                        <button type="button" onclick="pmRevoke(${x.id}, ${!x.revoked}, ${x.revoked ? x.held : x.remaining}, ${used}, '${x.phone}', '')" style="flex-shrink:0;height:40px;padding:0 14px;border-radius:12px;font-size:13px;font-weight:800;${x.revoked ? 'background:#F1F5F9;color:#475569">복구' : 'background:#FFF1F2;color:#E11D48">회수'}</button></div>`;
+                }).join('')}</div></div>`;
         }
         function pmMsg(t) { return `<p style="padding:48px 0;text-align:center;font-size:14px;font-weight:700;color:#64748B">${escapeHtml(t)}</p>`; }
         function pmCard(c) {
@@ -9518,7 +9540,7 @@
             const h = t => `<p style="margin-top:20px;font-size:14px;font-weight:800;color:#0F172A">${t}</p>`;
             const item = x => {
                 const fol = /^follow_/.test(x.kind), used = x.amount - x.remaining - x.held;
-                const url = (x.kind === 'follow_x' ? 'https://x.com/' : 'https://www.instagram.com/') + encodeURIComponent(x.ref);
+                const url = pmSnsUrl(x.kind, x.ref);
                 const sub = fol ? `<a href="${url}" target="_blank" rel="noopener noreferrer" style="color:#4F46E5;font-weight:700;text-decoration:underline;overflow-wrap:anywhere">@${escapeHtml(x.ref)}</a>` : x.kind === 'admin' ? '' : '예약번호 ' + escapeHtml(x.ref);
                 return `<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid #F1F5F9;font-size:14px">
                     <span style="flex:1;min-width:0"><b>${escapeHtml(PM_KIND[x.kind] || x.kind)} ${x.amount.toLocaleString()}P</b>${sub ? ' ' + sub : ''}<br><span style="font-size:12px;color:#64748B">${pmAt(x.created_at)}${used > 0 ? ` · ${used.toLocaleString()}P 사용함` : ''}${x.revoked ? ' · <b style="color:#E11D48">회수됨</b>' : ''}</span></span>
@@ -9542,7 +9564,7 @@
                 const { data, error } = await sb.rpc('admin_set_point_revoked', { p_id: id, p_revoke: revoke });
                 if (error) { console.error(error); showToast('처리하지 못했어요'); return; }
                 showToast(P(Number(data) || 0) + (revoke ? ' 회수했어요' : ' 복구했어요'));
-                pmUser(phone, name);
+                if (pmTab === 'dup') pmLoad('dup'); else pmUser(phone, name);
             }, revoke ? '포인트 회수' : '포인트 복구', revoke ? '회수' : '복구', revoke ? 'bg-rose-500' : 'bg-[#0064FF]', '🪙');
         }
         function pmAdjust(f) {
@@ -9629,7 +9651,7 @@
         // 같은 공연장에 장소가 여러 곳이면 줄을 나눠 둔다 (올림픽공원: 동2문주차장 / 올림픽공원역 3번출구)
         // + 설정에서 추가한 공연장(admin_settings.venue_custom), 숨긴 공연장(venue_disabled)은 뺀다
         const PT_VENUE_PLACES = {
-            Seoul: [["고척 스카이돔","동양미래대학교 8호관 지하 주차장","서울 구로구 경인로 445 8호관 지하1층"],["티켓링크 아레나","동2문주차장","투썸플레이스 건너편 주차장"],["티켓링크 아레나","올림픽공원역 3번출구",""],["블루스퀘어","한강진역2번출구","2번출구 지상 입구쪽"],["잠실 실내체육관","종합운동장역7번출구","7번출구 지상 입구쪽"],["KSPO DOME","동2문주차장","투썸플레이스 건너편 주차장"],["KSPO DOME","올림픽공원역 3번출구",""],["고려대 화정체육관","안암역1번출구","1번출구 지상 입구쪽"],["장충체육관","동대입구역5번출구","5번출구 지상 입구쪽"],["예스24 라이브","광나루역2번출구","2번출구 지상 입구"],["코엑스","봉은사역1번출구","1번출구 지상 입구쪽"],["KBS아레나","KBS아레나 주차장","서울 강서구 화곡로 376 KBS아레나 주차장"],["광운대학교 동해문화예술관","광운대역 3번출구","3번출구 지상 입구쪽"]],
+            Seoul: [["고척 스카이돔","동양미래대학교 8호관 지하 주차장","서울 구로구 경인로 445 8호관 지하1층"],["티켓링크 아레나","동2문주차장","투썸플레이스 건너편 주차장"],["티켓링크 아레나","올림픽공원역 3번출구",""],["블루스퀘어","한강진역2번출구","2번출구 지상 입구쪽"],["잠실 실내체육관","종합운동장역7번출구","7번출구 지상 입구쪽"],["KSPO DOME","동2문주차장","투썸플레이스 건너편 주차장"],["KSPO DOME","올림픽공원역 3번출구",""],["고려대 화정체육관","안암역1번출구","1번출구 지상 입구쪽"],["장충체육관","동대입구역5번출구","5번출구 지상 입구쪽"],["예스24 라이브","광나루역2번출구","2번출구 지상 입구"],["코엑스","봉은사역1번출구","1번출구 지상 입구쪽"],["KBS아레나","KBS아레나 주차장","서울 강서구 화곡로 376 KBS아레나 주차장"],["광운대 동해예술관","광운대역 3번출구","3번출구 지상 입구쪽"]],
             Incheon: [["인스파이어 아레나","인스파이어 1번 장소",""],["인스파이어 아레나","인스파이어 2번 장소",""],["아시아드 주경기장","홀리빈카페","카페 입구 도로변"],["문학경기장","인천SSG 랜더스필드주차장","주차장 입구 주변 버스정류장"],["송도컨벤시아","인천대입구역4번출구","입구쪽 버스정류장 앞"]],
             Gyeonggi: [["고양 종합운동장","대화역3번출구","입구쪽 세븐일레븐 앞"],["킨텍스","킨텍스역 1번출구","1번출구 지상 입구쪽"]]
         };
