@@ -9531,7 +9531,7 @@
                 <span style="flex:1;min-width:0"><b style="font-size:15px;color:#0F172A">${escapeHtml(c.name || '이름 없음')}</b> <span style="font-size:13px;color:#475569">${escapeHtml(pmPhone(c.phone))}</span>${ids(c) ? `<br><span style="font-size:13px;color:#475569;overflow-wrap:anywhere">${escapeHtml(ids(c))}</span>` : ''}</span>
                 <b style="white-space:nowrap;font-size:16px;color:#4F46E5">${Number(c.balance).toLocaleString()}P</b></button>`).join('') + (data.length === 100 ? pmMsg('100명까지만 보여요. 이름이나 연락처로 검색해 주세요.') : '') : pmMsg(q ? '찾는 고객이 없어요.' : '포인트를 받은 고객이 아직 없어요.');
         }
-        const PM_KIND = { follow_x: 'X 팔로우', follow_insta: '인스타그램 팔로우', channel_kakao: '카카오톡 채널 추가', review_simple: '간편 리뷰', review_sns: 'SNS 리뷰', referral: '친구 추천', referral_in: '추천 코드 입력', referral_page: '친구 추천', admin: '세린캠 지급' };
+        const PM_KIND = { follow_x: 'X 팔로우', follow_insta: '인스타그램 팔로우', channel_kakao: '카카오톡 채널 추가', review_simple: '간편 리뷰', review_sns: 'SNS 리뷰', referral: '친구 추천', referral_in: '추천 코드 입력', referral_page: '친구 추천 대여', referral_done: '친구 추천 반납완료', admin: '세린캠 지급' };
         async function pmUser(d, name) {
             const box = document.getElementById('pm-user');
             const [p, l] = await Promise.all([
@@ -9545,7 +9545,7 @@
             const item = x => {
                 const fol = /^follow_/.test(x.kind), used = x.amount - x.remaining - x.held;
                 const url = pmSnsUrl(x.kind, x.ref);
-                const rp = /^referral_(in|page)$/.test(x.kind) && String(x.ref).split(':'); // '코드:입력한 손님 번호'
+                const rp = /^referral_(in|page|done)$/.test(x.kind) && String(x.ref).split(':'); // '코드:입력한 손님 번호'
                 const sub = rp ? (x.kind === 'referral_in' ? '코드 ' + escapeHtml(rp[0]) : '입력한 손님 ' + escapeHtml(pmPhone(rp[1]))) : fol ? `<a href="${url}" target="_blank" rel="noopener noreferrer" style="color:#4F46E5;font-weight:700;text-decoration:underline;overflow-wrap:anywhere">@${escapeHtml(x.ref)}</a>` : x.kind === 'admin' || x.kind === 'channel_kakao' ? '' : '예약번호 ' + escapeHtml(x.ref);
                 return `<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid #F1F5F9;font-size:14px">
                     <span style="flex:1;min-width:0"><b>${escapeHtml(PM_KIND[x.kind] || x.kind)} ${x.amount.toLocaleString()}P</b>${sub ? ' ' + sub : ''}<br><span style="font-size:12px;color:#64748B">${pmAt(x.created_at)}${used > 0 ? ` · ${used.toLocaleString()}P 사용함` : ''}${x.revoked ? ' · <b style="color:#E11D48">회수됨</b>' : ''}</span></span>
