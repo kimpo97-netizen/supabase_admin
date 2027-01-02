@@ -792,6 +792,7 @@
                             </div>
                         </div>
                         <div><label class="input-label">공연명 / 일정명</label><input type="text" id="edit-schedule" class="input-field" placeholder="예) 엔시티 콘서트"></div>
+                        <div id="edit-found-via" class="mt-4" style="display:none"><label class="input-label">유입 경로</label><div id="edit-found-via-text" class="text-sm font-bold text-slate-700" style="overflow-wrap:anywhere"></div></div>
                     </div>
 
                     <div class="form-section shadow-sm bg-white">
@@ -829,9 +830,9 @@
                                 <div id="edit-lens-box" class="mt-3" style="display:none">
                                     <label class="input-label mb-2">비보 렌즈 <span class="text-[11px] font-medium text-slate-400">(바꾸면 결제 금액 차액 자동 반영)</span></label>
                                     <div class="flex flex-wrap gap-2">
-                                        <button type="button" onclick="selectEditLens('200')" class="lens-chip" data-lens="200">200mm</button>
-                                        <button type="button" onclick="selectEditLens('400')" class="lens-chip" data-lens="400">400mm +10,000</button>
-                                        <button type="button" onclick="selectEditLens('ALL')" class="lens-chip" data-lens="ALL">ALL(200+400) +15,000</button>
+                                        <button type="button" onclick="selectEditLens('200')" class="lens-chip" data-lens="200">200mm +10,000</button>
+                                        <button type="button" onclick="selectEditLens('400')" class="lens-chip" data-lens="400">400mm +20,000</button>
+                                        <button type="button" onclick="selectEditLens('ALL')" class="lens-chip" data-lens="ALL">ALL(200+400) +30,000</button>
                                     </div>
                                     <input type="hidden" id="edit-lens">
                                 </div>
@@ -1472,6 +1473,13 @@
             const lens = LENS_MEMO_TEXT[t] + (list.length ? ` [${list.join(',')}]` : '');
             const rest = stripLensMemo(restMemo);
             return rest ? lens + ' / ' + rest : lens;
+        }
+        // [NEW] 2027-01-03 변경신청 확정: 원예약 모델에서 '(변경신청)' 글자를 빼고, 화면의 렌즈 메모도 서버(apply_service_on_confirm)와 똑같이 바꿔 둠
+        function changedModelOf(model) { return String(model || '').replace(/\s*\(변경신청\)/, '').trim(); }
+        function applyChangeLensLocal(orig, model, reqMemo) {
+            if (!/300U/i.test(model)) { orig.memo = stripLensMemo(orig.memo); return; }
+            const t = getLensTag(reqMemo);
+            if (t) orig.memo = buildLensMemo(t, getLensNos(orig.memo), orig.memo);
         }
         function modelWithLens(model, memo) { const t = getLensTag(memo); if (!t || !model) return model; const s = String(model); const i = s.search(/\s*\+\s*보조배터리/); return i >= 0 ? s.slice(0, i) + '+' + t + s.slice(i) : s + '+' + t; } // [CHANGED] 2026-12-19 보조배터리가 붙어 있으면 렌즈는 모델 바로 뒤 (300U5+ALL+보조배터리)
         // [NEW] 2026-12-05 알림톡 #{모델}: 렌즈가 있으면 300U+200mm / 300U+400mm / 300U+200+400mm
@@ -6038,7 +6046,7 @@
                             originSyncTasks.push({ origin_ref: item.origin_ref, type: 'address', row: rowId, address: item.address, zipCode: item.zipCode, delivery: '택배수령' });
                         } else if (String(category || '') === '변경신청') {
                             // [NEW] 대여모델만 바꾸는 신청건 — 원예약의 model을 바꾸지 않으면 재고 계산이 옛 모델 기준으로 남아 새 모델 품절이 반영되지 않음
-                            originSyncTasks.push({ origin_ref: item.origin_ref, type: 'model', model: item.model });
+                            originSyncTasks.push({ origin_ref: item.origin_ref, type: 'model', model: changedModelOf(item.model), memo: item.memo });
                         }
                     }
                     // [NEW] 방문택배신청 건이 '반품'으로 바뀌면(방문택배는 확정이 아니라 반품 상태를 씀),
@@ -6091,6 +6099,7 @@
                             if (error) console.error('원예약 주소 자동변경 실패:', error);
                         } else if (task.type === 'model') {
                             allData[origIdx].model = task.model;
+                            applyChangeLensLocal(allData[origIdx], task.model, task.memo);
                             const { error } = await sb.from('reservations').update({ model: task.model }).eq('id', Number(allData[origIdx].row));
                             if (error) console.error('원예약 대여모델 자동변경 실패:', error);
                         } else if (task.type === 'courierReturnMethod') {
@@ -7057,7 +7066,7 @@
                     </div>
 
                     <!-- 부가 배지 (있을 때만) -->
-                    ${(hasBattery || isBackup || isExtension || duplicateBadgeHtml || isOfficePickup || lensNoBadges(item)) ? `
+                    ${(hasBattery || isBackup || isExtension || duplicateBadgeHtml || isOfficePickup || lensNoBadges(item) || item.foundVia) ? `
                     <div class="flex items-center gap-1 flex-wrap w-full">
                         ${duplicateBadgeHtml}
                         ${lensNoBadges(item)}
@@ -7065,6 +7074,7 @@
                         ${backupBadgeHtml}
                         ${isExtension ? `<span class="text-[10px] font-bold bg-emerald-50 text-emerald-600 border border-emerald-200 px-1.5 py-0.5 rounded shadow-sm">⏳ 연장</span>` : ''}
                         ${lockerBadgeHtml}
+                        ${foundViaBadge(item)}
                     </div>` : ''}
 
                     <!-- 대여 일정 -->
@@ -7859,6 +7869,8 @@
             document.getElementById('edit-row').value = item.row;
             document.getElementById('edit-sheet-name').value = item.sheetName || '예약내역'; 
             document.getElementById('edit-schedule').value = item.scheduleName || '';
+            document.getElementById('edit-found-via-text').textContent = item.foundVia || '';
+            document.getElementById('edit-found-via').style.display = item.foundVia ? '' : 'none';
             
             document.getElementById('edit-order-time').value = item.orderTime || ''; 
             
@@ -7965,8 +7977,8 @@
             document.querySelectorAll('.lens-chip').forEach(b => b.classList.toggle('active', b.dataset.lens === lensVal));
             updateEditLensNoBoxes(lensVal);
         }
-        // [NEW] 2026-12-06 비보 렌즈 변경: 200=0 · 400=+5,000 · ALL=+10,000 차액을 결제 금액에 반영
-        const LENS_EDIT_PRICE = { '200': 0, '400': 10000, 'ALL': 20000 }; // [CHANGED] 2026-12-26 ALL 5천원 인상 // [CHANGED] 2026-12-12 렌즈 5천원 인상
+        // [NEW] 2026-12-06 비보 렌즈 변경: 렌즈 요금 차액을 결제 금액에 반영
+        const LENS_EDIT_PRICE = { '200': 10000, '400': 20000, 'ALL': 30000 }; // [CHANGED] 2027-01-03 홈페이지 LENS_OPTIONS 와 같은 금액 // [CHANGED] 2026-12-26 ALL 5천원 인상 // [CHANGED] 2026-12-12 렌즈 5천원 인상
         function updateEditLensNoBoxes(v) { LENS_KEYS.forEach(k => { document.getElementById('edit-lens-no-box-' + k).style.display = lensKeysOfTag(v).includes(k) ? '' : 'none'; }); }
         function selectEditLens(v) {
             const input = document.getElementById('edit-lens');
@@ -8137,8 +8149,9 @@
                 }
                 // [NEW] 메인 저장이 성공한 뒤에만 원예약의 대여모델을 변경된 모델로 반영 (재고 계산이 옛 모델로 남는 것 방지)
                 if (modelChangeOrigIdx !== -1) {
-                    const newModel = payload.model;
+                    const newModel = changedModelOf(payload.model);
                     allData[modelChangeOrigIdx].model = newModel;
+                    applyChangeLensLocal(allData[modelChangeOrigIdx], newModel, payload.memo);
                     filterData(true);
                     sb.from('reservations').update({ model: newModel }).eq('id', Number(allData[modelChangeOrigIdx].row))
                       .then(({ error }) => { if (error) console.error('원예약 대여모델 자동변경 실패:', error); });
@@ -9654,6 +9667,12 @@
                 showToast(amt > 0 ? '지급했어요' : '차감했어요');
                 pmUser(phone, f.dataset.n);
             }, '포인트 조정', amt > 0 ? '지급' : '차감', amt > 0 ? 'bg-[#0064FF]' : 'bg-rose-500', '🪙');
+        }
+        // [NEW] 2027-01-03 손님이 예약 때 고른 '맨 처음 세린캠을 어떻게 알게 되었나요?' (reservations."foundVia", 안 고르면 표시 없음)
+        function foundViaBadge(item) {
+            if (!item.foundVia) return '';
+            const v = escapeHtml(item.foundVia);
+            return `<span class="inline-block max-w-full truncate" title="유입 경로: ${v}" style="font-size:11px;font-weight:700;line-height:1.5;color:#475569;background:#F1F5F9;border-radius:6px;padding:1px 6px">유입 ${v}</span>`;
         }
         // [NEW] 2027-01-01 추천 코드로 예약한 건 표시 — 누르면 추천한 손님 확인
         function refCardBadge(item) {
