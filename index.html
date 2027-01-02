@@ -9507,7 +9507,7 @@
                 ? `<button type="button" onclick="pmGone(${c.id}, false)" style="${b}margin-left:auto;background:#F1F5F9;color:#475569">그대로 두기</button><button type="button" onclick="pmGone(${c.id}, true)" style="${b}background:#FFF1F2;color:#E11D48">포인트 차감</button>`
                 : c.status === 'pending'
                 ? `<button type="button" onclick="pmDecide(${c.id}, false)" style="${b}margin-left:auto;background:#FFF1F2;color:#E11D48">거절</button><button type="button" onclick="pmDecide(${c.id}, true)" style="${b}background:#4F46E5;color:#fff">승인</button>`
-                : `<span style="margin-left:auto;font-size:13px;font-weight:800;color:${c.status === 'approved' ? '#047857' : '#E11D48'}">${c.status === 'approved' ? (c.auto ? '자동 승인' : '승인됨') : '거절됨'} · ${pmAt(c.decided_at)}</span>`;
+                : `<span style="margin-left:auto;font-size:13px;font-weight:800;color:${c.status === 'approved' ? '#047857' : '#E11D48'}">${c.reset_at ? '리셋됨' : c.status === 'approved' ? (c.auto ? '자동 승인' : '승인됨') : '거절됨'} · ${pmAt(c.decided_at)}</span>`;
             return `<div style="background:#fff;border:1px solid #E2E8F0;border-radius:16px;padding:16px;margin-bottom:10px">
                 <p style="font-size:15px;font-weight:800;color:#0F172A">${escapeHtml(PM_CH[c.channel] || c.channel)} <span style="color:#4F46E5">${(PM_AMT[c.kind] || 0).toLocaleString()}P</span></p>
                 <p style="margin-top:4px;font-size:13px;color:#475569">${escapeHtml(c.name)} · ${escapeHtml(pmPhone(c.phone))} · 예약번호 ${c.reservation_id} · ${pmAt(c.created_at)} 신청</p>
@@ -9586,12 +9586,14 @@
             const inp = 'height:44px;padding:0 12px;border:1px solid #CBD5E1;border-radius:12px;font-size:16px;background:#fff;min-width:0;';
             const h = t => `<p style="margin-top:20px;font-size:14px;font-weight:800;color:#0F172A">${t}</p>`;
             const item = x => {
+                const rs = x.kind === 'reset'; // 리셋된 기록: ref = '원래종류:원래ref:id'
+                if (rs) { const a = x.ref.split(':'); x = { ...x, kind: a[0], ref: a.slice(1, -1).join(':') }; }
                 const fol = /^follow_/.test(x.kind), used = x.amount - x.remaining - x.held;
                 const url = pmSnsUrl(x.kind, x.ref);
                 const rp = /^referral_(in|page|done)$/.test(x.kind) && String(x.ref).split(':'); // '코드:입력한 손님 번호'
                 const sub = rp ? (x.kind === 'referral_in' ? '코드 ' + escapeHtml(rp[0]) : '입력한 손님 ' + escapeHtml(pmPhone(rp[1]))) : fol ? `<a href="${url}" target="_blank" rel="noopener noreferrer" style="color:#4F46E5;font-weight:700;text-decoration:underline;overflow-wrap:anywhere">@${escapeHtml(x.ref)}</a>` : x.kind === 'admin' || x.kind === 'channel_kakao' ? '' : '예약번호 ' + escapeHtml(x.ref);
                 return `<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid #F1F5F9;font-size:14px">
-                    <span style="flex:1;min-width:0"><b>${escapeHtml(PM_KIND[x.kind] || x.kind)} ${x.amount.toLocaleString()}P</b>${sub ? ' ' + sub : ''}<br><span style="font-size:12px;color:#64748B">${pmAt(x.created_at)}${used > 0 ? ` · ${used.toLocaleString()}P 사용함` : ''}${x.revoked ? ' · <b style="color:#E11D48">회수됨</b>' : ''}</span></span>
+                    <span style="flex:1;min-width:0"><b>${escapeHtml(PM_KIND[x.kind] || x.kind)} ${x.amount.toLocaleString()}P</b>${sub ? ' ' + sub : ''}<br><span style="font-size:12px;color:#64748B">${pmAt(x.created_at)}${used > 0 ? ` · ${used.toLocaleString()}P 사용함` : ''}${x.revoked ? ' · <b style="color:#E11D48">회수됨</b>' : ''}${rs ? ' · <b style="color:#B45309">리셋됨</b>' : ''}</span></span>
                     <button type="button" data-n="${escapeHtml(name || '')}" onclick="pmRevoke(${x.id}, ${!x.revoked}, ${x.revoked ? x.held : x.remaining}, ${used}, '${d}', this.dataset.n)" style="flex-shrink:0;height:40px;padding:0 14px;border-radius:12px;font-size:13px;font-weight:800;${x.revoked ? 'background:#F1F5F9;color:#475569">복구' : 'background:#FFF1F2;color:#E11D48">회수'}</button></div>`;
             };
             box.innerHTML = `<button type="button" onclick="pmFind()" style="margin-top:12px;height:40px;font-size:13px;font-weight:800;color:#475569">‹ 목록으로</button>
@@ -9602,6 +9604,11 @@
                     <input name="memo" type="text" maxlength="30" aria-label="사유" placeholder="사유 (손님 내역에 표시)" style="${inp}flex:1 1 160px">
                     <button value="1" style="height:44px;padding:0 16px;border-radius:12px;background:#4F46E5;color:#fff;font-size:13px;font-weight:800">지급</button>
                     <button value="-1" style="height:44px;padding:0 16px;border-radius:12px;background:#FFF1F2;color:#E11D48;font-size:13px;font-weight:800">차감</button></form>
+                ${h('참여 리셋')}<p style="margin-top:4px;font-size:13px;line-height:1.5;color:#64748B">누르면 이 손님이 처음처럼 다시 참여하고 포인트를 받을 수 있어요.</p>
+                <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px">${Object.keys(PM_RESET).map(k => {
+                    const a = p.data.filter(x => PM_RESET[k].kinds.includes(x.kind));
+                    return `<button type="button" data-n="${escapeHtml(name || '')}" onclick="pmReset('${d}', '${k}', ${a.reduce((t, x) => t + x.remaining, 0)}, this.dataset.n)" style="min-height:56px;padding:8px 4px;border:1px solid #FDE68A;border-radius:12px;background:#FFFBEB;color:#92400E;font-size:13px;font-weight:800;line-height:1.4">${PM_RESET[k].name}<br><span style="font-size:12px;font-weight:600">${a.length ? '기록 ' + a.length + '건' : '받은 적 없음'}</span></button>`;
+                }).join('')}</div>
                 ${h('받은 포인트')}<div style="margin-top:8px">${p.data.length ? p.data.map(item).join('') : pmMsg('받은 포인트가 없어요.')}</div>
                 ${h('들어오고 나간 내역')}<div style="margin-top:8px">${l.data.length ? l.data.map(x => `<div style="display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid #F1F5F9;font-size:14px"><span style="overflow-wrap:anywhere">${escapeHtml(x.label)}<br><span style="font-size:12px;color:#64748B">${pmAt(x.created_at)}${x.reservation_id ? ' · 예약번호 ' + x.reservation_id : ''}</span></span><b style="white-space:nowrap;color:${x.amount > 0 ? '#4F46E5' : '#0F172A'}">${x.amount > 0 ? '+' : ''}${x.amount.toLocaleString()}P</b></div>`).join('') : pmMsg('포인트 내역이 없어요.')}</div></div>`;
         }
@@ -9614,6 +9621,28 @@
                 showToast(P(Number(data) || 0) + (revoke ? ' 회수했어요' : ' 복구했어요'));
                 if (pmInUser) pmUser(phone, name); else pmLoad(pmTab);
             }, revoke ? '포인트 회수' : '포인트 복구', revoke ? '회수' : '복구', revoke ? 'bg-rose-500' : 'bg-[#0064FF]', '🪙');
+        }
+        // [NEW] 2027-01-02 손님별 참여 리셋 — 받은 기록은 '리셋됨'으로 남기고 다시 참여할 수 있게
+        const PM_RESET = {
+            follow: { name: '팔로우 리셋', kinds: ['follow_x', 'follow_insta', 'channel_kakao'], msg: 'X·인스타그램 팔로우와 카카오톡 채널 추가를 다시 할 수 있게 돼요.' },
+            referral: { name: '추천 코드 리셋', kinds: ['referral_in'], msg: '다른 사람의 추천 코드를 다시 입력할 수 있게 돼요. 코드 주인이 이미 받은 포인트는 그대로예요.' },
+            review: { name: '리뷰 리셋', kinds: ['review_simple', 'review_sns'], msg: '반납 후 30일이 지나지 않은 예약의 리뷰를 다시 올릴 수 있게 돼요. 승인 대기 중인 신청은 취소돼요.' }
+        };
+        function pmReset(phone, what, left, name) {
+            const P = left.toLocaleString() + 'P';
+            const b = 'w-full font-bold py-3.5 rounded-xl text-base ';
+            setupModal(PM_RESET[what].name, `${name || pmPhone(phone)} 손님\n${PM_RESET[what].msg}` + (left ? `\n\n이미 받은 포인트 중 안 쓴 ${P}는 어떻게 할까요?` : ''), '🔄', `<div class="flex flex-col gap-2 mt-2">
+                ${left ? `<button type="button" data-take="1" class="${b}bg-rose-500 text-white">${P} 회수하고 리셋</button>` : ''}
+                <button type="button" data-take="" class="${b}bg-[#0064FF] text-white">${left ? '포인트는 두고 리셋' : '리셋'}</button>
+                <button type="button" onclick="closeAppModal()" class="${b}bg-slate-100 text-slate-700">취소</button></div>`);
+            document.querySelectorAll('#modal-actions [data-take]').forEach(btn => btn.onclick = async () => {
+                closeAppModal();
+                const { data, error } = await sb.rpc('admin_reset_points', { p_phone: phone, p_what: what, p_take: !!btn.dataset.take });
+                if (error) { console.error(error); showToast('리셋하지 못했어요'); return; }
+                showToast(!data.count ? '리셋할 기록이 없어요' : data.taken ? data.taken.toLocaleString() + 'P 회수하고 리셋했어요' : '리셋했어요');
+                pmUser(phone, name);
+                if (what === 'review') pmCount();
+            });
         }
         function pmAdjust(f) {
             const amt = Math.floor(Number(f.amt.value)) * Number((event.submitter && event.submitter.value) || 1);
