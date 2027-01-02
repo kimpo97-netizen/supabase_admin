@@ -9305,9 +9305,10 @@
             <div class="bg-white border-b border-slate-200 shrink-0" style="padding:14px 16px">
                 <div style="max-width:760px;margin:0 auto;display:flex;align-items:center;gap:12px">
                     <span style="flex:1;font-size:19px;font-weight:900;color:#1E1B4B">🪙 포인트 관리</span>
+                    <button type="button" id="pm-find" onclick="pmLoad('find')" style="padding:10px 16px;border:1px solid #C7D2FE;border-radius:12px;font-size:13px;font-weight:800;white-space:nowrap;background:#fff;color:#4F46E5">고객 찾기</button>
                     <button type="button" onclick="closePointManager()" style="padding:10px 16px;border:1px solid #E2E8F0;border-radius:12px;font-size:13px;font-weight:800;color:#475569">닫기</button>
                 </div>
-                <div id="pm-tabs" style="max-width:760px;margin:12px auto 0;display:flex;flex-wrap:wrap;gap:6px"></div>
+                <div id="pm-tabs" style="max-width:760px;margin:12px auto 0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px"></div>
             </div>
             <div class="flex-1 overflow-y-auto"><div id="pm-list" style="max-width:760px;margin:0 auto;padding:16px"></div></div>
         </div>
@@ -9432,8 +9433,11 @@
             document.body.style.overflow = '';
         }
         function pmTabs() {
-            document.getElementById('pm-tabs').innerHTML = [['pending', '승인 대기'], ['gone', '삭제된 글'], ['dup', '중복 의심' + (pmDupN ? ' ' + pmDupN : '')], ['done', '처리 내역'], ['find', '고객별']].map(([k, l]) =>
-                `<button type="button" onclick="pmLoad('${k}')" style="padding:9px 16px;border-radius:12px;font-size:13px;font-weight:800;${k === pmTab ? 'background:#4F46E5;color:#fff' : 'background:#F1F5F9;color:#475569'}">${l}</button>`).join('');
+            document.getElementById('pm-tabs').innerHTML = [['pending', '대기'], ['done', '내역'], ['dup', '중복' + (pmDupN ? ' ' + pmDupN : '')], ['gone', '삭제']].map(([k, l]) =>
+                `<button type="button" onclick="pmLoad('${k}')" style="min-height:40px;padding:0 4px;border-radius:12px;font-size:13px;font-weight:800;${k === pmTab ? 'background:#4F46E5;color:#fff' : 'background:#F1F5F9;color:#475569'}">${l}</button>`).join('');
+            const fb = document.getElementById('pm-find'); // 고객 찾기는 카테고리 밖에 따로 (직접 지급·차감·회수)
+            fb.style.background = pmTab === 'find' ? '#4F46E5' : '#fff';
+            fb.style.color = pmTab === 'find' ? '#fff' : '#4F46E5';
         }
         async function pmLoad(tab) {
             pmTab = tab;
@@ -9527,7 +9531,7 @@
                 <span style="flex:1;min-width:0"><b style="font-size:15px;color:#0F172A">${escapeHtml(c.name || '이름 없음')}</b> <span style="font-size:13px;color:#475569">${escapeHtml(pmPhone(c.phone))}</span>${ids(c) ? `<br><span style="font-size:13px;color:#475569;overflow-wrap:anywhere">${escapeHtml(ids(c))}</span>` : ''}</span>
                 <b style="white-space:nowrap;font-size:16px;color:#4F46E5">${Number(c.balance).toLocaleString()}P</b></button>`).join('') + (data.length === 100 ? pmMsg('100명까지만 보여요. 이름이나 연락처로 검색해 주세요.') : '') : pmMsg(q ? '찾는 고객이 없어요.' : '포인트를 받은 고객이 아직 없어요.');
         }
-        const PM_KIND = { follow_x: 'X 팔로우', follow_insta: '인스타그램 팔로우', review_simple: '간편 리뷰', review_sns: 'SNS 리뷰', referral: '친구 추천', admin: '세린캠 지급' };
+        const PM_KIND = { follow_x: 'X 팔로우', follow_insta: '인스타그램 팔로우', channel_kakao: '카카오톡 채널 추가', review_simple: '간편 리뷰', review_sns: 'SNS 리뷰', referral: '친구 추천', referral_in: '추천 코드 입력', referral_page: '친구 추천', admin: '세린캠 지급' };
         async function pmUser(d, name) {
             const box = document.getElementById('pm-user');
             const [p, l] = await Promise.all([
@@ -9541,7 +9545,8 @@
             const item = x => {
                 const fol = /^follow_/.test(x.kind), used = x.amount - x.remaining - x.held;
                 const url = pmSnsUrl(x.kind, x.ref);
-                const sub = fol ? `<a href="${url}" target="_blank" rel="noopener noreferrer" style="color:#4F46E5;font-weight:700;text-decoration:underline;overflow-wrap:anywhere">@${escapeHtml(x.ref)}</a>` : x.kind === 'admin' ? '' : '예약번호 ' + escapeHtml(x.ref);
+                const rp = /^referral_(in|page)$/.test(x.kind) && String(x.ref).split(':'); // '코드:입력한 손님 번호'
+                const sub = rp ? (x.kind === 'referral_in' ? '코드 ' + escapeHtml(rp[0]) : '입력한 손님 ' + escapeHtml(pmPhone(rp[1]))) : fol ? `<a href="${url}" target="_blank" rel="noopener noreferrer" style="color:#4F46E5;font-weight:700;text-decoration:underline;overflow-wrap:anywhere">@${escapeHtml(x.ref)}</a>` : x.kind === 'admin' || x.kind === 'channel_kakao' ? '' : '예약번호 ' + escapeHtml(x.ref);
                 return `<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid #F1F5F9;font-size:14px">
                     <span style="flex:1;min-width:0"><b>${escapeHtml(PM_KIND[x.kind] || x.kind)} ${x.amount.toLocaleString()}P</b>${sub ? ' ' + sub : ''}<br><span style="font-size:12px;color:#64748B">${pmAt(x.created_at)}${used > 0 ? ` · ${used.toLocaleString()}P 사용함` : ''}${x.revoked ? ' · <b style="color:#E11D48">회수됨</b>' : ''}</span></span>
                     <button type="button" data-n="${escapeHtml(name || '')}" onclick="pmRevoke(${x.id}, ${!x.revoked}, ${x.revoked ? x.held : x.remaining}, ${used}, '${d}', this.dataset.n)" style="flex-shrink:0;height:40px;padding:0 14px;border-radius:12px;font-size:13px;font-weight:800;${x.revoked ? 'background:#F1F5F9;color:#475569">복구' : 'background:#FFF1F2;color:#E11D48">회수'}</button></div>`;
